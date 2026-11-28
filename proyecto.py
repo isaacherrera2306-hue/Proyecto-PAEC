@@ -11,6 +11,13 @@ import json
 from datetime import date, datetime, timedelta
 import calendar
 
+try:
+    import ctypes
+    if sys.platform.startswith("win"):
+        ctypes.windll.shcore.SetProcessDpiAwareness(1)
+except Exception:
+    pass
+
 # ==========================================================
 # PRIMARIA NEZAHUALCÓYOTL | PANEL DE DIRECCIÓN Y DOCENTE
 # Base de datos principal en MySQL (INT y VARCHAR + JSON)
@@ -27,23 +34,23 @@ DB_NOMBRE = "primaria_nezahualcoyotl_db"
 
 TEMAS = {
     "claro": {
-        "BG": "#F1F5F9",
+        "BG": "#F4F6F9",
         "WHITE": "#FFFFFF",
         "NAVY": "#0F172A",
         "DARK": "#1E293B",
         "PURPLE": "#2563EB",
-        "GOLD": "#059669",
+        "GOLD": "#10B981",
         "GOLD_LIGHT": "#D1FAE5",
-        "GOLD_DARK": "#047857",
-        "LAVENDER": "#EFF6FF",
+        "GOLD_DARK": "#059669",
+        "LAVENDER": "#DBEAFE",
         "MUTED": "#64748B",
-        "BORDER": "#E2E8F0",
-        "BLUE_SOFT": "#DBEAFE",
-        "GREEN_SOFT": "#DCFCE7",
-        "YELLOW_SOFT": "#FEF9C3",
-        "RED_SOFT": "#FEE2E2",
-        "RED": "#DC2626",
-        "RED_DARK": "#991B1B",
+        "BORDER": "#CBD5E1",
+        "BLUE_SOFT": "#EFF6FF",
+        "GREEN_SOFT": "#ECFDF5",
+        "YELLOW_SOFT": "#EDE9FE",
+        "RED_SOFT": "#FFE4E6",
+        "RED": "#E11D48",
+        "RED_DARK": "#BE123C",
         "TEAL": "#0284C7",
         "TEXT_NAV": "#F8FAFC",
         "TEXT_MAIN": "#0F172A",
@@ -52,21 +59,21 @@ TEMAS = {
     "oscuro": {
         "BG": "#090D16",
         "WHITE": "#111827",
-        "NAVY": "#0B1120",
+        "NAVY": "#0F172A",
         "DARK": "#1F2937",
         "PURPLE": "#3B82F6",
-        "GOLD": "#10B981",
+        "GOLD": "#34D399",
         "GOLD_LIGHT": "#064E3B",
         "GOLD_DARK": "#059669",
         "LAVENDER": "#1E293B",
         "MUTED": "#9CA3AF",
         "BORDER": "#263244",
-        "BLUE_SOFT": "#1E3A8A",
+        "BLUE_SOFT": "#172554",
         "GREEN_SOFT": "#064E3B",
-        "YELLOW_SOFT": "#422006",
-        "RED_SOFT": "#450A0A",
-        "RED": "#F87171",
-        "RED_DARK": "#EF4444",
+        "YELLOW_SOFT": "#2E1065",
+        "RED_SOFT": "#4C0519",
+        "RED": "#FB7185",
+        "RED_DARK": "#F43F5E",
         "TEAL": "#38BDF8",
         "TEXT_NAV": "#F9FAFB",
         "TEXT_MAIN": "#F9FAFB",
@@ -76,48 +83,48 @@ TEMAS = {
 
 PALETAS_USUARIO = {
     "Azul institucional": {
-        "BG": "#F1F5F9", "WHITE": "#FFFFFF", "NAVY": "#0D3B66",
-        "DARK": "#1E293B", "PURPLE": "#1565C0", "GOLD": "#059669",
-        "LAVENDER": "#E3F2FD", "MUTED": "#64748B", "BORDER": "#CBD5E1",
-        "BLUE_SOFT": "#DBEAFE", "GREEN_SOFT": "#DCFCE7",
-        "YELLOW_SOFT": "#FEF9C3", "RED_SOFT": "#FEE2E2",
-        "RED": "#DC2626", "RED_DARK": "#991B1B", "TEAL": "#0284C7",
-        "TEXT_NAV": "#F8FAFC", "TEXT_MAIN": "#1E293B", "TEXT_SOFT": "#1E293B",
+        "BG": "#F4F6F9", "WHITE": "#FFFFFF", "NAVY": "#0F172A",
+        "DARK": "#1E293B", "PURPLE": "#2563EB", "GOLD": "#10B981",
+        "LAVENDER": "#DBEAFE", "MUTED": "#64748B", "BORDER": "#CBD5E1",
+        "BLUE_SOFT": "#EFF6FF", "GREEN_SOFT": "#ECFDF5",
+        "YELLOW_SOFT": "#EDE9FE", "RED_SOFT": "#FFE4E6",
+        "RED": "#E11D48", "RED_DARK": "#BE123C", "TEAL": "#0284C7",
+        "TEXT_NAV": "#F8FAFC", "TEXT_MAIN": "#0F172A", "TEXT_SOFT": "#0F172A",
     },
     "Verde": {
         "BG": "#F0FDF4", "WHITE": "#FFFFFF", "NAVY": "#14532D",
         "DARK": "#166534", "PURPLE": "#16A34A", "GOLD": "#0D9488",
         "LAVENDER": "#DCFCE7", "MUTED": "#4B5563", "BORDER": "#BBF7D0",
         "BLUE_SOFT": "#D1FAE5", "GREEN_SOFT": "#DCFCE7",
-        "YELLOW_SOFT": "#FEF9C3", "RED_SOFT": "#FEE2E2",
-        "RED": "#DC2626", "RED_DARK": "#991B1B", "TEAL": "#059669",
+        "YELLOW_SOFT": "#EDE9FE", "RED_SOFT": "#FFE4E6",
+        "RED": "#E11D48", "RED_DARK": "#BE123C", "TEAL": "#059669",
         "TEXT_NAV": "#F0FDF4", "TEXT_MAIN": "#14532D", "TEXT_SOFT": "#14532D",
     },
     "Morado": {
         "BG": "#F5F3FF", "WHITE": "#FFFFFF", "NAVY": "#4C1D95",
-        "DARK": "#5B21B6", "PURPLE": "#7C3AED", "GOLD": "#059669",
+        "DARK": "#5B21B6", "PURPLE": "#7C3AED", "GOLD": "#10B981",
         "LAVENDER": "#EDE9FE", "MUTED": "#6B7280", "BORDER": "#DDD6FE",
-        "BLUE_SOFT": "#EDE9FE", "GREEN_SOFT": "#DCFCE7",
-        "YELLOW_SOFT": "#FEF9C3", "RED_SOFT": "#FEE2E2",
-        "RED": "#DC2626", "RED_DARK": "#991B1B", "TEAL": "#6366F1",
+        "BLUE_SOFT": "#EDE9FE", "GREEN_SOFT": "#D1FAE5",
+        "YELLOW_SOFT": "#E0E7FF", "RED_SOFT": "#FFE4E6",
+        "RED": "#E11D48", "RED_DARK": "#BE123C", "TEAL": "#6366F1",
         "TEXT_NAV": "#F5F3FF", "TEXT_MAIN": "#2E1065", "TEXT_SOFT": "#2E1065",
     },
-    "Rojo": {
-        "BG": "#FEF2F2", "WHITE": "#FFFFFF", "NAVY": "#7F1D1D",
-        "DARK": "#991B1B", "PURPLE": "#DC2626", "GOLD": "#059669",
-        "LAVENDER": "#FEE2E2", "MUTED": "#6B7280", "BORDER": "#FECACA",
-        "BLUE_SOFT": "#FEE2E2", "GREEN_SOFT": "#DCFCE7",
-        "YELLOW_SOFT": "#FEF9C3", "RED_SOFT": "#FEE2E2",
-        "RED": "#B91C1C", "RED_DARK": "#7F1D1D", "TEAL": "#EA580C",
-        "TEXT_NAV": "#FEF2F2", "TEXT_MAIN": "#450A0A", "TEXT_SOFT": "#450A0A",
+    "Índigo y Coral": {
+        "BG": "#F8FAFC", "WHITE": "#FFFFFF", "NAVY": "#1E1B4B",
+        "DARK": "#312E81", "PURPLE": "#4F46E5", "GOLD": "#14B8A6",
+        "LAVENDER": "#E0E7FF", "MUTED": "#64748B", "BORDER": "#C7D2FE",
+        "BLUE_SOFT": "#E0E7FF", "GREEN_SOFT": "#CCFBF1",
+        "YELLOW_SOFT": "#F3E8FF", "RED_SOFT": "#FFE4E6",
+        "RED": "#F43F5E", "RED_DARK": "#E11D48", "TEAL": "#06B6D4",
+        "TEXT_NAV": "#F8FAFC", "TEXT_MAIN": "#1E1B4B", "TEXT_SOFT": "#1E1B4B",
     },
     "Oscuro": {
         "BG": "#111827", "WHITE": "#1F2937", "NAVY": "#030712",
-        "DARK": "#1F2937", "PURPLE": "#2563EB", "GOLD": "#10B981",
+        "DARK": "#1F2937", "PURPLE": "#3B82F6", "GOLD": "#34D399",
         "LAVENDER": "#1F2937", "MUTED": "#9CA3AF", "BORDER": "#374151",
-        "BLUE_SOFT": "#1E3A8A", "GREEN_SOFT": "#064E3B",
-        "YELLOW_SOFT": "#422006", "RED_SOFT": "#450A0A",
-        "RED": "#F87171", "RED_DARK": "#EF4444", "TEAL": "#38BDF8",
+        "BLUE_SOFT": "#172554", "GREEN_SOFT": "#064E3B",
+        "YELLOW_SOFT": "#2E1065", "RED_SOFT": "#4C0519",
+        "RED": "#FB7185", "RED_DARK": "#F43F5E", "TEAL": "#38BDF8",
         "TEXT_NAV": "#F9FAFB", "TEXT_MAIN": "#F9FAFB", "TEXT_SOFT": "#F9FAFB",
     },
 }
@@ -330,6 +337,7 @@ def inicializar_base_datos_principal():
             CREATE TABLE IF NOT EXISTS eventos (
                 id INT AUTO_INCREMENT PRIMARY KEY,
                 fecha VARCHAR(20) NOT NULL,
+                hora VARCHAR(10) NOT NULL DEFAULT '08:00',
                 titulo VARCHAR(160) NOT NULL
             ) ENGINE=InnoDB;
 
@@ -361,6 +369,11 @@ def inicializar_base_datos_principal():
                     ON UPDATE CURRENT_TIMESTAMP
             ) ENGINE=InnoDB;
         """)
+        try:
+            cur.execute("ALTER TABLE eventos ADD COLUMN hora VARCHAR(10) NOT NULL DEFAULT '08:00'")
+        except MySQLError:
+            pass
+
         cur.executemany(
             "INSERT IGNORE INTO metricas (nombre, valor) VALUES (%s, %s)",
             [
@@ -477,38 +490,40 @@ def obtener_datos_campanas_mysql(grupos_filtro=None):
 
 
 def crear_barra_campanas_semaforo(app, parent, grupos_filtro=None):
-    """Crea los 3 botones con signo de campana (Verde, Amarillo y Rojo) con notificaciones."""
+    """Crea los 3 botones con signo de campana solo en color, sin recuadro ni fondo."""
     conteos, listas, lunes_str, domingo_str = obtener_datos_campanas_mysql(grupos_filtro=grupos_filtro)
+    bg_barra = parent.cget("bg") if hasattr(parent, "cget") else app.WHITE
+
+    col_nivel_1 = "#34D399" if app.modo_oscuro else "#059669"
+    col_nivel_2 = "#A78BFA" if app.modo_oscuro else "#7C3AED"
+    col_nivel_3 = "#FB7185" if app.modo_oscuro else "#E11D48"
 
     config_botones = [
         (
             "verde",
-            "#22C55E",
-            "#15803D",
-            "Campana Verde · 1 falta en la semana",
-            "Alumnos con 1 falta en la semana",
+            col_nivel_1,
             app.GREEN_SOFT,
+            "Aviso Menta · 1 falta en la semana",
+            "Alumnos con 1 falta en la semana",
         ),
         (
             "amarillo",
-            "#EAB308",
-            "#A16207",
-            "Campana Amarilla · 2 faltas o 2 retardos",
-            "Alumnos con 2 faltas o 2 retardos en la semana",
+            col_nivel_2,
             app.YELLOW_SOFT,
+            "Aviso Violeta · 2 faltas o 2 retardos",
+            "Alumnos con 2 faltas o 2 retardos en la semana",
         ),
         (
             "rojo",
-            "#EF4444",
-            "#B91C1C",
-            "Campana Roja · >2 faltas o retardos en la semana",
-            "Alumnos con más de 2 faltas o retardos en una misma semana",
+            col_nivel_3,
             app.RED_SOFT,
+            "Aviso Coral · >2 faltas o retardos en la semana",
+            "Alumnos con más de 2 faltas o retardos en una misma semana",
         ),
     ]
 
-    contenedor = tk.Frame(parent, bg=app.WHITE)
-    for clave, bg_btn, active_bg, titulo_modal, sub_modal, bg_aviso in config_botones:
+    contenedor = tk.Frame(parent, bg=bg_barra, bd=0, highlightthickness=0)
+    for clave, col_campana, bg_aviso, titulo_modal, sub_modal in config_botones:
         cant = conteos.get(clave, 0)
         texto_btn = f"🔔 {cant}" if cant else "🔔"
         lst_actual = listas.get(clave, [])
@@ -525,17 +540,17 @@ def crear_barra_campanas_semaforo(app, parent, grupos_filtro=None):
             if c == "rojo" and lst:
                 nombres_al = ", ".join(f"{x[1]} ({x[2]})" for x in lst[:5])
                 messagebox.showwarning(
-                    "Notificación crítica · Campana Roja",
+                    "Notificación crítica · Alerta Coral",
                     f"Semana ({lun} al {dom}): {len(lst)} alumno(s) con más de 2 faltas o retardos:\n{nombres_al}",
                 )
             elif c == "amarillo" and lst:
                 messagebox.showinfo(
-                    "Notificación de prevención · Campana Amarilla",
+                    "Notificación de prevención · Alerta Violeta",
                     f"Semana ({lun} al {dom}): {len(lst)} alumno(s) con 2 faltas o 2 retardos.",
                 )
             elif c == "verde" and lst:
                 messagebox.showinfo(
-                    "Notificación · Campana Verde",
+                    "Notificación · Aviso Menta",
                     f"Semana ({lun} al {dom}): {len(lst)} alumno(s) con 1 falta.",
                 )
 
@@ -586,20 +601,19 @@ def crear_barra_campanas_semaforo(app, parent, grupos_filtro=None):
             contenedor,
             text=texto_btn,
             command=_abrir_notificacion,
-            bg=bg_btn,
-            fg="#FFFFFF",
-            activebackground=active_bg,
-            activeforeground="#FFFFFF",
-            font=("Segoe UI", 9, "bold"),
-            bd=2,
-            relief="raised",
-            padx=9,
-            pady=4,
+            bg=bg_barra,
+            fg=col_campana,
+            activebackground=bg_barra,
+            activeforeground=col_campana,
+            font=("Segoe UI", 10, "bold"),
+            bd=0,
+            padx=4,
+            pady=2,
+            relief="flat",
             cursor="hand2",
-            highlightbackground="#111827",
-            highlightthickness=1,
+            highlightthickness=0,
         )
-        btn.pack(side="left", padx=(0, 5))
+        btn.pack(side="left", padx=(0, 4))
 
     return contenedor
 
@@ -1011,7 +1025,7 @@ class PanelDireccion:
         fg_tabla = self.TEXT_MAIN
         bg_tabla = self.WHITE
         header_bg = self.DARK if self.modo_oscuro else "#F8FAFC"
-        header_fg = self.TEAL if self.modo_oscuro else "#334155"
+        header_fg = self.TEAL if self.modo_oscuro else "#1E293B"
 
         s.configure(
             "Treeview",
@@ -1214,79 +1228,195 @@ class PanelDireccion:
     def pantalla_login(self):
         self.limpiar_raiz()
         maximizar_ventana(self.root)
-        outer = tk.Frame(self.root, bg=self.BG)
-        outer.pack(fill="both", expand=True)
 
-        caja = tk.Frame(
-            outer,
-            bg=self.WHITE,
-            padx=34,
-            pady=30,
-            highlightbackground=self.BORDER,
-            highlightthickness=1,
+        root_grid = tk.Frame(self.root, bg=self.BG)
+        root_grid.pack(fill="both", expand=True)
+        root_grid.grid_rowconfigure(0, weight=1)
+        root_grid.grid_columnconfigure(0, weight=0, minsize=380)
+        root_grid.grid_columnconfigure(1, weight=1)
+
+        panel_izq = tk.Frame(root_grid, bg=self.NAVY)
+        panel_izq.grid(row=0, column=0, sticky="nsew")
+
+        tk.Frame(panel_izq, bg=self.PURPLE, height=3).pack(fill="x")
+
+        izq_body = tk.Frame(panel_izq, bg=self.NAVY, padx=32, pady=32)
+        izq_body.pack(fill="both", expand=True)
+
+        icono_login = tk.Label(
+            izq_body,
+            text="🏛",
+            bg=self.NAVY,
+            fg="#FFFFFF",
+            font=("Segoe UI", 34),
+            bd=0,
+            highlightthickness=0,
         )
-        caja.place(relx=0.5, rely=0.5, anchor="center", width=410)
+        icono_login.pack(anchor="w", pady=(0, 16))
 
-        tk.Frame(caja, bg=self.PURPLE, height=4).pack(fill="x", pady=(0, 18))
+        tk.Label(
+            izq_body,
+            text="SISTEMA DE GESTIÓN ESCOLAR",
+            bg=self.NAVY,
+            fg=self.TEAL,
+            font=("Segoe UI", 9, "bold"),
+        ).pack(anchor="w")
+
+        tk.Label(
+            izq_body,
+            text="Primaria\nNezahualcóyotl",
+            bg=self.NAVY,
+            fg=self.TEXT_NAV,
+            font=("Segoe UI", 24, "bold"),
+            justify="left",
+        ).pack(anchor="w", pady=(6, 12))
+
+        tk.Frame(izq_body, bg=self.DARK, height=1).pack(fill="x", pady=(0, 16))
+
+        tk.Label(
+            izq_body,
+            text="Control de asistencia diaria, seguimiento de grupos, incidencias, justificantes y reportes institucionales.",
+            bg=self.NAVY,
+            fg=self.MUTED,
+            font=("Segoe UI", 10),
+            wraplength=310,
+            justify="left",
+        ).pack(anchor="w")
+
+        tarjetas_info = tk.Frame(izq_body, bg=self.DARK, padx=14, pady=12)
+        tarjetas_info.pack(fill="x", pady=(22, 0))
+        for punto in (
+            "• Acceso diferenciado para Dirección y Docentes",
+            "• Alertas automáticas por faltas y retardos",
+            "• Respaldo centralizado en MySQL",
+        ):
+            tk.Label(
+                tarjetas_info,
+                text=punto,
+                bg=self.DARK,
+                fg=self.TEXT_NAV,
+                font=("Segoe UI", 9),
+                anchor="w",
+                justify="left",
+            ).pack(fill="x", pady=2)
+
+        tk.Frame(izq_body, bg=self.NAVY).pack(fill="both", expand=True)
+        tk.Frame(izq_body, bg=self.DARK, height=1).pack(fill="x", pady=(0, 10))
+        tk.Label(
+            izq_body,
+            text=f"Fecha del sistema: {date.today().strftime('%d/%m/%Y')}",
+            bg=self.NAVY,
+            fg=self.MUTED,
+            font=("Segoe UI", 9, "bold"),
+        ).pack(anchor="w")
+
+        panel_der = tk.Frame(root_grid, bg=self.WHITE)
+        panel_der.grid(row=0, column=1, sticky="nsew")
+
+        top_der = tk.Frame(panel_der, bg=self.WHITE, padx=28, pady=18)
+        top_der.pack(fill="x")
+        btn_tema_txt = "Modo Oscuro" if not self.modo_oscuro else "Modo Claro"
+        self.boton(top_der, btn_tema_txt, self.cambiar_tema_login, self.BG, self.TEXT_MAIN, True).pack(side="right")
+
+        form_box = tk.Frame(panel_der, bg=self.WHITE)
+        form_box.place(relx=0.5, rely=0.5, anchor="center", width=420)
+
+        tk.Label(
+            form_box,
+            text="Iniciar sesión",
+            bg=self.WHITE,
+            fg=self.TEXT_MAIN,
+            font=("Segoe UI", 22, "bold"),
+        ).pack(anchor="w")
+
+        tk.Label(
+            form_box,
+            text="Ingresa tus credenciales asignadas para acceder al panel.",
+            bg=self.WHITE,
+            fg=self.MUTED,
+            font=("Segoe UI", 10),
+        ).pack(anchor="w", pady=(4, 24))
 
         fg_caja = self.TEXT_MAIN
-        tk.Label(caja, text="PRIMARIA NEZAHUALCÓYOTL", bg=self.WHITE, fg=self.PURPLE, font=("Segoe UI", 8, "bold")).pack(anchor="w")
-        tk.Label(caja, text="Iniciar sesión", bg=self.WHITE, fg=fg_caja, font=("Segoe UI", 18, "bold")).pack(anchor="w", pady=(2, 2))
-        tk.Label(caja, text="Control escolar, asistencia y seguimiento", bg=self.WHITE, fg=self.MUTED, font=("Segoe UI", 9)).pack(anchor="w", pady=(0, 14))
 
-        btn_tema_txt = "Modo Oscuro" if not self.modo_oscuro else "Modo Claro"
-        self.boton(caja, btn_tema_txt, self.cambiar_tema_login, self.BG, fg_caja, True).pack(anchor="e", pady=(0, 10))
+        tk.Label(
+            form_box,
+            text="Usuario",
+            bg=self.WHITE,
+            fg=fg_caja,
+            font=("Segoe UI", 9, "bold"),
+        ).pack(anchor="w", pady=(0, 5))
 
-        tk.Label(caja, text="Usuario (docente 1, docente 2... o director)", bg=self.WHITE, fg=fg_caja, font=("Segoe UI", 9, "bold")).pack(anchor="w", pady=(0, 3))
         usuario = tk.Entry(
-            caja,
+            form_box,
             font=("Segoe UI", 10),
             bg=self.WHITE,
             fg=fg_caja,
+            insertbackground=fg_caja,
             relief="flat",
             highlightthickness=1,
             highlightbackground=self.BORDER,
             highlightcolor=self.PURPLE,
             bd=0,
         )
-        usuario.pack(fill="x", ipady=7, pady=(0, 12))
-        usuario.insert(0, "docente 1")
+        usuario.pack(fill="x", ipady=10, pady=(0, 16))
 
-        tk.Label(caja, text="Contraseña", bg=self.WHITE, fg=fg_caja, font=("Segoe UI", 9, "bold")).pack(anchor="w", pady=(0, 3))
+        fila_clave_lbl = tk.Frame(form_box, bg=self.WHITE)
+        fila_clave_lbl.pack(fill="x", pady=(0, 5))
+
+        tk.Label(
+            fila_clave_lbl,
+            text="Contraseña",
+            bg=self.WHITE,
+            fg=fg_caja,
+            font=("Segoe UI", 9, "bold"),
+        ).pack(side="left")
+
         clave = tk.Entry(
-            caja,
+            form_box,
             show="•",
             font=("Segoe UI", 10),
             bg=self.WHITE,
             fg=fg_caja,
+            insertbackground=fg_caja,
             relief="flat",
             highlightthickness=1,
             highlightbackground=self.BORDER,
             highlightcolor=self.PURPLE,
             bd=0,
         )
-        clave.pack(fill="x", ipady=7, pady=(0, 16))
-def alternar_contrasena():
-    if clave.cget("show"):
-        clave.configure(show="")
-        btn_mostrar.configure(text="Ocultar contraseña")
-    else:
-        clave.configure(show="•")
-        btn_mostrar.configure(text="Mostrar contraseña")
 
-btn_mostrar = self.boton(
-    caja,
-    "Mostrar contraseña",
-    alternar_contrasena,
-    self.BG,
-    fg_caja,
-    True,
-)
+        def alternar_contrasena():
+            if clave.cget("show"):
+                clave.configure(show="")
+                btn_mostrar.configure(text="Ocultar")
+            else:
+                clave.configure(show="•")
+                btn_mostrar.configure(text="Mostrar")
 
-btn_mostrar.pack(anchor="e", pady=(0, 12))
+        btn_mostrar = tk.Button(
+            fila_clave_lbl,
+            text="Mostrar",
+            command=alternar_contrasena,
+            bg=self.WHITE,
+            fg=self.PURPLE,
+            activebackground=self.LAVENDER,
+            activeforeground=self.PURPLE,
+            font=("Segoe UI", 8, "bold"),
+            bd=0,
+            cursor="hand2",
+            relief="flat",
+        )
+        btn_mostrar.pack(side="right")
+
+        clave.pack(fill="x", ipady=10, pady=(0, 26))
+
         def entrar(event=None):
             user = usuario.get().strip()
             passw = clave.get().strip()
+            if not user or not passw:
+                messagebox.showwarning("Campos incompletos", "Ingresa tu usuario y contraseña.")
+                return
             if user.lower() == "director" and passw == "1234":
                 self.colores_personalizados = cargar_preferencia_usuario_mysql("director")
                 self.actualizar_colores()
@@ -1321,7 +1451,10 @@ btn_mostrar.pack(anchor="e", pady=(0, 12))
             else:
                 messagebox.showerror("Acceso denegado", "Usuario o contraseña incorrectos.")
 
-        self.boton(caja, "Entrar al sistema", entrar, self.PURPLE, "#FFFFFF", False).pack(fill="x")
+        btn_ingresar = self.boton(form_box, "Ingresar al sistema", entrar, self.PURPLE, "#FFFFFF", False)
+        btn_ingresar.pack(fill="x", ipady=4)
+
+        usuario.bind("<Return>", lambda e: clave.focus_set())
         clave.bind("<Return>", entrar)
         usuario.focus_set()
 
@@ -1545,7 +1678,6 @@ btn_mostrar.pack(anchor="e", pady=(0, 12))
         return card
 
     def abrir_vista_kpi(self, filtro_kpi):
-        """Muestra una vista específica al hacer clic en un KPI sin añadirla a la barra lateral."""
         if filtro_kpi == "Incidencias":
             self.mostrar("Conducta / Incidencias")
             return
@@ -1636,7 +1768,7 @@ btn_mostrar.pack(anchor="e", pady=(0, 12))
             "Grupos y Docentes": "Organización académica y personal docente por grupo",
             "Comunicados Oficiales": "Envío y visualización de avisos a la comunidad",
             "Bitácora Directiva": "Registro diario de incidencias y acuerdos institucionales",
-            "Calendario Oficial": "Organización de fechas y eventos escolares",
+            "Calendario Oficial": "Organización de fechas, horas y eventos escolares",
             "Conducta / Incidencias": "Registro de conducta e incidencias de alumnos",
             "Cartas Compromiso": "Acuerdos y cartas compromiso con alumnos y tutores",
             "Módulo de Alertas": "Alertas de asistencia, faltas, retardos y justificantes",
@@ -1859,7 +1991,7 @@ btn_mostrar.pack(anchor="e", pady=(0, 12))
                 col,
                 width=ancho,
                 minwidth=40,
-                anchor="w" if col in ("Alumno", "Docente", "Motivo", "Descripción", "Nota", "Título", "Mensaje", "Entrada", "Asunto") else "center",
+                anchor="w" if col in ("Alumno", "Docente", "Motivo", "Descripción", "Nota", "Título", "Mensaje", "Entrada", "Asunto", "Evento") else "center",
                 stretch=True,
             )
         for fila in filas:
@@ -2530,7 +2662,6 @@ btn_mostrar.pack(anchor="e", pady=(0, 12))
             self.boton(f, "Abrir", lambda p=dest: self.mostrar(p), self.NAVY, self.TEXT_NAV, True).pack(anchor="e")
 
     def pagina_conducta(self):
-        """Pestaña dedicada exclusivamente a Conducta / Incidencias."""
         sec_reg = self.seccion(self.contenido, "Registrar incidencia de conducta")
         sec_reg.pack(fill="x", padx=18, pady=(14, 6))
         box_reg = sec_reg.body
@@ -2664,7 +2795,6 @@ btn_mostrar.pack(anchor="e", pady=(0, 12))
         self.boton(barra_inc, "Eliminar", eliminar_inc, self.RED, "#FFFFFF").pack(side="left")
 
     def pagina_cartas_compromiso(self):
-        """Pestaña dedicada exclusivamente a Cartas Compromiso y acuerdos de mejora."""
         sec_cc = self.seccion(self.contenido, "Alumnos candidatos a Carta Compromiso")
         sec_cc.pack(fill="both", expand=True, padx=18, pady=(14, 6))
         box = sec_cc.body
@@ -2736,7 +2866,6 @@ btn_mostrar.pack(anchor="e", pady=(0, 12))
         self.crear_tabla(sec_seg.body, ("ID", "Fecha", "Alumno", "Grupo", "Acuerdo / Nota"), seg_rows, {"Alumno": 150, "Acuerdo / Nota": 260}, 5)
 
     def pagina_alertas(self):
-        """Pestaña dedicada exclusivamente al Módulo de Alertas (asistencia, faltas, retardos y justificantes)."""
         sec_sum = self.seccion(self.contenido, "Resumen de alertas")
         sec_sum.pack(fill="x", padx=18, pady=(14, 6))
         self.resumen_alertas(sec_sum.body)
@@ -2863,9 +2992,9 @@ btn_mostrar.pack(anchor="e", pady=(0, 12))
         try:
             db = self.conectar(incluir_bd=True)
             cur = db.cursor()
-            cur.execute("SELECT fecha, titulo FROM eventos ORDER BY fecha")
+            cur.execute("SELECT fecha, hora, titulo FROM eventos ORDER BY fecha, hora")
             todos_eventos = cur.fetchall()
-            cur.execute("SELECT id, fecha, titulo FROM eventos ORDER BY fecha")
+            cur.execute("SELECT id, fecha, hora, titulo FROM eventos ORDER BY fecha, hora")
             rows = cur.fetchall()
         except MySQLError as e:
             messagebox.showerror("Error MySQL", str(e))
@@ -2873,8 +3002,9 @@ btn_mostrar.pack(anchor="e", pady=(0, 12))
             cerrar_conexion(db, cur)
 
         eventos_por_fecha = {}
-        for f_ev, t_ev in todos_eventos:
-            eventos_por_fecha.setdefault(str(f_ev), []).append(str(t_ev))
+        for f_ev, h_ev, t_ev in todos_eventos:
+            hora_txt = str(h_ev or "08:00")
+            eventos_por_fecha.setdefault(str(f_ev), []).append(f"{hora_txt} · {t_ev}")
 
         grid_cal = tk.Frame(box, bg=self.BORDER, padx=1, pady=1)
         grid_cal.pack(fill="both", expand=True)
@@ -2942,7 +3072,7 @@ btn_mostrar.pack(anchor="e", pady=(0, 12))
         sec_list = self.seccion(self.contenido, "Eventos Registrados")
         sec_list.pack(fill="both", expand=True, padx=18, pady=6)
         listing = sec_list.body
-        table = self.crear_tabla(listing, ("ID", "Fecha", "Evento"), rows, {"Evento": 240}, 6)
+        table = self.crear_tabla(listing, ("ID", "Fecha", "Hora", "Evento"), rows, {"Hora": 80, "Evento": 240}, 6)
         actions = tk.Frame(listing, bg=self.WHITE)
         actions.pack(fill="x", pady=(8, 0))
         self.boton(actions, "Editar", lambda: self.editar_evento(table), self.DARK, self.TEXT_NAV).pack(side="left", padx=(0, 6))
@@ -2954,6 +3084,7 @@ btn_mostrar.pack(anchor="e", pady=(0, 12))
             "Agregar evento",
             [
                 ("Fecha (AAAA-MM-DD)", fecha_def, None),
+                ("Hora (HH:MM)", "09:00", None),
                 ("Nombre del evento", "", None),
             ],
         )
@@ -2962,7 +3093,12 @@ btn_mostrar.pack(anchor="e", pady=(0, 12))
         try:
             datetime.strptime(datos["Fecha (AAAA-MM-DD)"], "%Y-%m-%d")
         except ValueError:
-            messagebox.showwarning("Formato", "Usa el formato AAAA-MM-DD.")
+            messagebox.showwarning("Formato", "Usa el formato AAAA-MM-DD para la fecha.")
+            return
+        try:
+            datetime.strptime(datos["Hora (HH:MM)"], "%H:%M")
+        except ValueError:
+            messagebox.showwarning("Formato", "Usa el formato HH:MM para la hora (ejemplo: 09:30).")
             return
         db = None
         cur = None
@@ -2970,8 +3106,8 @@ btn_mostrar.pack(anchor="e", pady=(0, 12))
             db = self.conectar(incluir_bd=True)
             cur = db.cursor()
             cur.execute(
-                "INSERT INTO eventos (fecha, titulo) VALUES (%s, %s)",
-                (datos["Fecha (AAAA-MM-DD)"], datos["Nombre del evento"]),
+                "INSERT INTO eventos (fecha, hora, titulo) VALUES (%s, %s, %s)",
+                (datos["Fecha (AAAA-MM-DD)"], datos["Hora (HH:MM)"], datos["Nombre del evento"]),
             )
             db.commit()
             self.mostrar("Calendario Oficial")
@@ -2989,7 +3125,8 @@ btn_mostrar.pack(anchor="e", pady=(0, 12))
             "Editar evento",
             [
                 ("Fecha (AAAA-MM-DD)", str(fila[1]), None),
-                ("Nombre del evento", fila[2], None),
+                ("Hora (HH:MM)", str(fila[2] or "08:00"), None),
+                ("Nombre del evento", fila[3], None),
             ],
         )
         if not datos:
@@ -2997,7 +3134,12 @@ btn_mostrar.pack(anchor="e", pady=(0, 12))
         try:
             datetime.strptime(datos["Fecha (AAAA-MM-DD)"], "%Y-%m-%d")
         except ValueError:
-            messagebox.showwarning("Formato", "Usa el formato AAAA-MM-DD.")
+            messagebox.showwarning("Formato", "Usa el formato AAAA-MM-DD para la fecha.")
+            return
+        try:
+            datetime.strptime(datos["Hora (HH:MM)"], "%H:%M")
+        except ValueError:
+            messagebox.showwarning("Formato", "Usa el formato HH:MM para la hora (ejemplo: 09:30).")
             return
         db = None
         cur = None
@@ -3005,8 +3147,8 @@ btn_mostrar.pack(anchor="e", pady=(0, 12))
             db = self.conectar(incluir_bd=True)
             cur = db.cursor()
             cur.execute(
-                "UPDATE eventos SET fecha=%s, titulo=%s WHERE id=%s",
-                (datos["Fecha (AAAA-MM-DD)"], datos["Nombre del evento"], fila[0]),
+                "UPDATE eventos SET fecha=%s, hora=%s, titulo=%s WHERE id=%s",
+                (datos["Fecha (AAAA-MM-DD)"], datos["Hora (HH:MM)"], datos["Nombre del evento"], fila[0]),
             )
             db.commit()
             self.mostrar("Calendario Oficial")
@@ -3241,7 +3383,7 @@ class PanelDocente:
         fg_tabla = self.TEXT_MAIN
         bg_tabla = self.WHITE
         header_bg = self.DARK if self.modo_oscuro else "#F8FAFC"
-        header_fg = self.TEAL if self.modo_oscuro else "#334155"
+        header_fg = self.TEAL if self.modo_oscuro else "#1E293B"
 
         s.configure(
             "Treeview",
