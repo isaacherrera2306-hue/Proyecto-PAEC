@@ -1,0 +1,100 @@
+CREATE DATABASE IF NOT EXISTS primaria_nezahualcoyotl_db;
+            USE primaria_nezahualcoyotl_db;
+
+            CREATE TABLE IF NOT EXISTS metricas (
+                nombre VARCHAR(50) PRIMARY KEY,
+                valor INT NOT NULL
+            ) ENGINE=InnoDB;
+
+            CREATE TABLE IF NOT EXISTS grupos (
+                id INT AUTO_INCREMENT PRIMARY KEY,
+                grupo VARCHAR(30) NOT NULL UNIQUE,
+                docente VARCHAR(120) NOT NULL,
+                alumnos INT NOT NULL DEFAULT 0
+            ) ENGINE=InnoDB;
+
+            CREATE TABLE IF NOT EXISTS alumnos (
+                id INT AUTO_INCREMENT PRIMARY KEY,
+                nombre VARCHAR(120) NOT NULL,
+                grupo VARCHAR(30) NOT NULL,
+                retardos INT NOT NULL DEFAULT 0,
+                faltas INT NOT NULL DEFAULT 0,
+                UNIQUE KEY uq_alumno_grupo (nombre, grupo)
+            ) ENGINE=InnoDB;
+
+            CREATE TABLE IF NOT EXISTS asistencias (
+                id INT AUTO_INCREMENT PRIMARY KEY,
+                alumno_id INT NOT NULL,
+                fecha VARCHAR(20) NOT NULL,
+                estado VARCHAR(20) NOT NULL,
+                UNIQUE KEY uq_asistencia_dia (alumno_id, fecha),
+                CONSTRAINT fk_asistencia_alumno
+                    FOREIGN KEY (alumno_id) REFERENCES alumnos(id)
+                    ON DELETE CASCADE
+            ) ENGINE=InnoDB;
+
+            CREATE TABLE IF NOT EXISTS justificantes (
+                id INT AUTO_INCREMENT PRIMARY KEY,
+                alumno VARCHAR(120) NOT NULL,
+                grupo VARCHAR(30) NOT NULL,
+                fecha VARCHAR(20) NOT NULL,
+                motivo VARCHAR(255) NOT NULL,
+                estado VARCHAR(30) NOT NULL DEFAULT 'Pendiente'
+            ) ENGINE=InnoDB;
+
+            CREATE TABLE IF NOT EXISTS seguimientos (
+                id INT AUTO_INCREMENT PRIMARY KEY,
+                alumno_id INT NOT NULL,
+                fecha VARCHAR(20) NOT NULL,
+                nota VARCHAR(500) NOT NULL,
+                CONSTRAINT fk_seguimiento_alumno
+                    FOREIGN KEY (alumno_id) REFERENCES alumnos(id)
+                    ON DELETE CASCADE
+            ) ENGINE=InnoDB;
+
+            CREATE TABLE IF NOT EXISTS incidencias (
+                id INT AUTO_INCREMENT PRIMARY KEY,
+                alumno_id INT NOT NULL,
+                fecha VARCHAR(20) NOT NULL,
+                tipo VARCHAR(80) NOT NULL,
+                descripcion VARCHAR(500) NOT NULL,
+                estado VARCHAR(30) NOT NULL DEFAULT 'Pendiente',
+                CONSTRAINT fk_incidencia_alumno
+                    FOREIGN KEY (alumno_id) REFERENCES alumnos(id)
+                    ON DELETE CASCADE
+            ) ENGINE=InnoDB;
+
+            CREATE TABLE IF NOT EXISTS eventos (
+                id INT AUTO_INCREMENT PRIMARY KEY,
+                fecha VARCHAR(20) NOT NULL,
+                hora VARCHAR(10) NOT NULL DEFAULT '08:00',
+                titulo VARCHAR(160) NOT NULL
+            ) ENGINE=InnoDB;
+
+            CREATE TABLE IF NOT EXISTS comunicados (
+                id INT AUTO_INCREMENT PRIMARY KEY,
+                fecha VARCHAR(20) NOT NULL,
+                titulo VARCHAR(160) NOT NULL,
+                mensaje VARCHAR(500) NOT NULL
+            ) ENGINE=InnoDB;
+
+            CREATE TABLE IF NOT EXISTS bitacora (
+                id INT AUTO_INCREMENT PRIMARY KEY,
+                fecha VARCHAR(20) NOT NULL,
+                entrada VARCHAR(500) NOT NULL
+            ) ENGINE=InnoDB;
+
+            CREATE TABLE IF NOT EXISTS mensajes_docente (
+                id INT AUTO_INCREMENT PRIMARY KEY,
+                docente VARCHAR(120) NOT NULL,
+                fecha VARCHAR(20) NOT NULL,
+                asunto VARCHAR(160) NOT NULL,
+                mensaje VARCHAR(500) NOT NULL
+            ) ENGINE=InnoDB;
+
+            CREATE TABLE IF NOT EXISTS preferencias_usuario (
+                usuario VARCHAR(100) PRIMARY KEY,
+                colores JSON NOT NULL,
+                actualizado_en TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+                    ON UPDATE CURRENT_TIMESTAMP
+            ) ENGINE=InnoDB;
