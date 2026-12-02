@@ -1228,6 +1228,9 @@ class PanelDireccion:
     def pantalla_login(self):
         self.limpiar_raiz()
         maximizar_ventana(self.root)
+                login_bg = self.BG if self.modo_oscuro else self.WHITE
+        login_input_bg = self.WHITE
+        login_fg = self.TEXT_MAIN
 
         root_grid = tk.Frame(self.root, bg=self.BG)
         root_grid.pack(fill="both", expand=True)
@@ -1376,9 +1379,9 @@ class PanelDireccion:
             form_box,
             show="•",
             font=("Segoe UI", 10),
-            bg=self.WHITE,
-            fg=fg_caja,
-            insertbackground=fg_caja,
+            bg=login_input_bg,
+            fg=login_fg,
+            insertbackground=login_fg,       
             relief="flat",
             highlightthickness=1,
             highlightbackground=self.BORDER,
