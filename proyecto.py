@@ -1234,9 +1234,11 @@ class PanelDireccion:
 
         root_grid = tk.Frame(self.root, bg=self.BG)
         root_grid.pack(fill="both", expand=True)
+
         root_grid.grid_rowconfigure(0, weight=1)
-        root_grid.grid_columnconfigure(0, weight=0, minsize=380)
-        root_grid.grid_columnconfigure(1, weight=1)
+        root_grid.grid_columnconfigure(0, weight=2, minsize=340)
+        root_grid.grid_columnconfigure(1, weight=3, minsize=420)
+        
 
         panel_izq = tk.Frame(root_grid, bg=self.NAVY)
         panel_izq.grid(row=0, column=0, sticky="nsew")
