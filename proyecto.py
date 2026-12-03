@@ -1228,7 +1228,7 @@ class PanelDireccion:
     def pantalla_login(self):
         self.limpiar_raiz()
         maximizar_ventana(self.root)
-                login_bg = self.BG if self.modo_oscuro else self.WHITE
+        login_bg = self.BG if self.modo_oscuro else self.WHITE
         login_input_bg = self.WHITE
         login_fg = self.TEXT_MAIN
 
