@@ -8,6 +8,7 @@ import sys
 import csv
 import io
 import json
+import hashlib
 from datetime import date, datetime, timedelta
 import calendar
 
@@ -34,98 +35,107 @@ DB_NOMBRE = "primaria_nezahualcoyotl_db"
 
 TEMAS = {
     "claro": {
-        "BG": "#F4F6F9",
+        "BG": "#F1F5F9",
         "WHITE": "#FFFFFF",
-        "NAVY": "#0F172A",
-        "DARK": "#1E293B",
-        "PURPLE": "#2563EB",
-        "GOLD": "#0F766E",
-        "GOLD_LIGHT": "#CCFBF1",
-        "GOLD_DARK": "#115E59",
+        "NAVY": "#0B192C",
+        "DARK": "#162D4D",
+        "PURPLE": "#1E3A8A",
+        "GOLD": "#16A34A",
+        "GOLD_LIGHT": "#DCFCE7",
+        "GOLD_DARK": "#15803D",
         "LAVENDER": "#DBEAFE",
-        "MUTED": "#64748B",
+        "MUTED": "#475569",
         "BORDER": "#CBD5E1",
         "BLUE_SOFT": "#EFF6FF",
-        "GREEN_SOFT": "#ECFDF5",
-        "YELLOW_SOFT": "#EDE9FE",
-        "RED_SOFT": "#FFE4E6",
-        "RED": "#873B43",
-        "RED_DARK": "#713139",
+        "GREEN_SOFT": "#DCFCE7",
+        "YELLOW_SOFT": "#FEF08A",
+        "RED_SOFT": "#FEE2E2",
+        "RED": "#DC2626",
+        "RED_DARK": "#991B1B",
         "TEAL": "#0284C7",
         "TEXT_NAV": "#F8FAFC",
         "TEXT_MAIN": "#0F172A",
         "TEXT_SOFT": "#0F172A",
     },
     "oscuro": {
-        "BG": "#090D16",
-        "WHITE": "#111827",
-        "NAVY": "#0F172A",
-        "DARK": "#1F2937",
-        "PURPLE": "#3B82F6",
-        "GOLD": "#0F766E",
-        "GOLD_LIGHT": "#134E4A",
-        "GOLD_DARK": "#115E59",
-        "LAVENDER": "#1E293B",
-        "MUTED": "#9CA3AF",
-        "BORDER": "#263244",
-        "BLUE_SOFT": "#172554",
-        "GREEN_SOFT": "#064E3B",
-        "YELLOW_SOFT": "#2E1065",
-        "RED_SOFT": "#4C0519",
-        "RED": "#873B43",
-        "RED_DARK": "#713139",
+        "BG": "#07111F",
+        "WHITE": "#0F1E36",
+        "NAVY": "#060D17",
+        "DARK": "#162E52",
+        "PURPLE": "#2563EB",
+        "GOLD": "#16A34A",
+        "GOLD_LIGHT": "#123828",
+        "GOLD_DARK": "#15803D",
+        "LAVENDER": "#172A46",
+        "MUTED": "#94A3B8",
+        "BORDER": "#1E3A5F",
+        "BLUE_SOFT": "#132644",
+        "GREEN_SOFT": "#103224",
+        "YELLOW_SOFT": "#2A2408",
+        "RED_SOFT": "#3B1822",
+        "RED": "#DC2626",
+        "RED_DARK": "#991B1B",
         "TEAL": "#38BDF8",
-        "TEXT_NAV": "#F9FAFB",
-        "TEXT_MAIN": "#F9FAFB",
-        "TEXT_SOFT": "#F9FAFB",
+        "TEXT_NAV": "#F8FAFC",
+        "TEXT_MAIN": "#F8FAFC",
+        "TEXT_SOFT": "#E2E8F0",
     },
 }
 
 PALETAS_USUARIO = {
-    "Azul institucional": {
-        "BG": "#F4F6F9", "WHITE": "#FFFFFF", "NAVY": "#0F172A",
-        "DARK": "#1E293B", "PURPLE": "#2563EB", "GOLD": "#10B981",
-        "LAVENDER": "#DBEAFE", "MUTED": "#64748B", "BORDER": "#CBD5E1",
-        "BLUE_SOFT": "#EFF6FF", "GREEN_SOFT": "#ECFDF5",
-        "YELLOW_SOFT": "#EDE9FE", "RED_SOFT": "#FFE4E6",
-        "RED": "#E11D48", "RED_DARK": "#BE123C", "TEAL": "#0284C7",
+    "Azul marino oscuro": {
+        "BG": "#07111F", "WHITE": "#0F1E36", "NAVY": "#060D17",
+        "DARK": "#162E52", "PURPLE": "#2563EB", "GOLD": "#16A34A",
+        "LAVENDER": "#172A46", "MUTED": "#94A3B8", "BORDER": "#1E3A5F",
+        "BLUE_SOFT": "#132644", "GREEN_SOFT": "#103224",
+        "YELLOW_SOFT": "#2A2408", "RED_SOFT": "#3B1822",
+        "RED": "#DC2626", "RED_DARK": "#991B1B", "TEAL": "#38BDF8",
+        "TEXT_NAV": "#F8FAFC", "TEXT_MAIN": "#F8FAFC", "TEXT_SOFT": "#E2E8F0",
+    },
+    "Institucional": {
+        "BG": "#F1F5F9", "WHITE": "#FFFFFF", "NAVY": "#0B192C",
+        "DARK": "#162D4D", "PURPLE": "#1E3A8A", "GOLD": "#16A34A",
+        "LAVENDER": "#DBEAFE", "MUTED": "#475569", "BORDER": "#CBD5E1",
+        "BLUE_SOFT": "#EFF6FF", "GREEN_SOFT": "#DCFCE7",
+        "YELLOW_SOFT": "#FEF08A", "RED_SOFT": "#FEE2E2",
+        "RED": "#DC2626", "RED_DARK": "#991B1B", "TEAL": "#0284C7",
         "TEXT_NAV": "#F8FAFC", "TEXT_MAIN": "#0F172A", "TEXT_SOFT": "#0F172A",
     },
-    "Verde": {
-        "BG": "#F0FDF4", "WHITE": "#FFFFFF", "NAVY": "#14532D",
-        "DARK": "#166534", "PURPLE": "#16A34A", "GOLD": "#0D9488",
-        "LAVENDER": "#DCFCE7", "MUTED": "#4B5563", "BORDER": "#BBF7D0",
-        "BLUE_SOFT": "#D1FAE5", "GREEN_SOFT": "#DCFCE7",
-        "YELLOW_SOFT": "#EDE9FE", "RED_SOFT": "#FFE4E6",
-        "RED": "#E11D48", "RED_DARK": "#BE123C", "TEAL": "#059669",
-        "TEXT_NAV": "#F0FDF4", "TEXT_MAIN": "#14532D", "TEXT_SOFT": "#14532D",
+    "Océano": {
+        "BG": "#ECFEFF", "WHITE": "#FFFFFF", "NAVY": "#083344",
+        "DARK": "#155E75", "PURPLE": "#0284C7", "GOLD": "#059669",
+        "LAVENDER": "#CFFAFE", "MUTED": "#475569", "BORDER": "#A5F3FC",
+        "BLUE_SOFT": "#E0F2FE", "GREEN_SOFT": "#D1FAE5",
+        "YELLOW_SOFT": "#FEF08A", "RED_SOFT": "#FEE2E2",
+        "RED": "#DC2626", "RED_DARK": "#991B1B", "TEAL": "#0891B2",
+        "TEXT_NAV": "#F8FAFC", "TEXT_MAIN": "#0F172A", "TEXT_SOFT": "#0F172A",
     },
-    "Morado": {
-        "BG": "#F5F3FF", "WHITE": "#FFFFFF", "NAVY": "#4C1D95",
-        "DARK": "#5B21B6", "PURPLE": "#7C3AED", "GOLD": "#10B981",
-        "LAVENDER": "#EDE9FE", "MUTED": "#6B7280", "BORDER": "#DDD6FE",
-        "BLUE_SOFT": "#EDE9FE", "GREEN_SOFT": "#D1FAE5",
-        "YELLOW_SOFT": "#E0E7FF", "RED_SOFT": "#FFE4E6",
-        "RED": "#E11D48", "RED_DARK": "#BE123C", "TEAL": "#6366F1",
-        "TEXT_NAV": "#F5F3FF", "TEXT_MAIN": "#2E1065", "TEXT_SOFT": "#2E1065",
+    "Esmeralda": {
+        "BG": "#ECFDF5", "WHITE": "#FFFFFF", "NAVY": "#064E3B",
+        "DARK": "#065F46", "PURPLE": "#059669", "GOLD": "#16A34A",
+        "LAVENDER": "#D1FAE5", "MUTED": "#475569", "BORDER": "#A7F3D0",
+        "BLUE_SOFT": "#E0F2FE", "GREEN_SOFT": "#DCFCE7",
+        "YELLOW_SOFT": "#FEF08A", "RED_SOFT": "#FEE2E2",
+        "RED": "#DC2626", "RED_DARK": "#991B1B", "TEAL": "#0D9488",
+        "TEXT_NAV": "#F8FAFC", "TEXT_MAIN": "#0F172A", "TEXT_SOFT": "#0F172A",
     },
-    "Índigo y Coral": {
-        "BG": "#F8FAFC", "WHITE": "#FFFFFF", "NAVY": "#1E1B4B",
-        "DARK": "#312E81", "PURPLE": "#4F46E5", "GOLD": "#14B8A6",
-        "LAVENDER": "#E0E7FF", "MUTED": "#64748B", "BORDER": "#C7D2FE",
-        "BLUE_SOFT": "#E0E7FF", "GREEN_SOFT": "#CCFBF1",
-        "YELLOW_SOFT": "#F3E8FF", "RED_SOFT": "#FFE4E6",
-        "RED": "#F43F5E", "RED_DARK": "#E11D48", "TEAL": "#06B6D4",
-        "TEXT_NAV": "#F8FAFC", "TEXT_MAIN": "#1E1B4B", "TEXT_SOFT": "#1E1B4B",
+    "Pizarra oscura": {
+        "BG": "#0B1120", "WHITE": "#111C33", "NAVY": "#070D19",
+        "DARK": "#1E293B", "PURPLE": "#38BDF8", "GOLD": "#22C55E",
+        "LAVENDER": "#1E293B", "MUTED": "#94A3B8", "BORDER": "#334155",
+        "BLUE_SOFT": "#172554", "GREEN_SOFT": "#14532D",
+        "YELLOW_SOFT": "#2E2606", "RED_SOFT": "#450A0A",
+        "RED": "#EF4444", "RED_DARK": "#DC2626", "TEAL": "#38BDF8",
+        "TEXT_NAV": "#F8FAFC", "TEXT_MAIN": "#F8FAFC", "TEXT_SOFT": "#E2E8F0",
     },
-    "Oscuro": {
-        "BG": "#111827", "WHITE": "#1F2937", "NAVY": "#030712",
-        "DARK": "#1F2937", "PURPLE": "#3B82F6", "GOLD": "#34D399",
-        "LAVENDER": "#1F2937", "MUTED": "#9CA3AF", "BORDER": "#374151",
-        "BLUE_SOFT": "#172554", "GREEN_SOFT": "#064E3B",
-        "YELLOW_SOFT": "#2E1065", "RED_SOFT": "#4C0519",
-        "RED": "#FB7185", "RED_DARK": "#F43F5E", "TEAL": "#38BDF8",
-        "TEXT_NAV": "#F9FAFB", "TEXT_MAIN": "#F9FAFB", "TEXT_SOFT": "#F9FAFB",
+    "Claro suave": {
+        "BG": "#E2E8F0", "WHITE": "#F8FAFC", "NAVY": "#0B192C",
+        "DARK": "#162D4D", "PURPLE": "#1E3A8A", "GOLD": "#16A34A",
+        "LAVENDER": "#CBD5E1", "MUTED": "#475569", "BORDER": "#94A3B8",
+        "BLUE_SOFT": "#EFF6FF", "GREEN_SOFT": "#DCFCE7",
+        "YELLOW_SOFT": "#FEF08A", "RED_SOFT": "#FEE2E2",
+        "RED": "#DC2626", "RED_DARK": "#991B1B", "TEAL": "#0284C7",
+        "TEXT_NAV": "#F8FAFC", "TEXT_MAIN": "#0F172A", "TEXT_SOFT": "#0F172A",
     },
 }
 
@@ -174,6 +184,21 @@ ALUMNOS_INICIALES = [
 ]
 
 
+def hash_password(clave_plana):
+    """Genera hash SHA-256 en hexadecimal para almacenar contraseñas."""
+    return hashlib.sha256((clave_plana or "").encode("utf-8")).hexdigest()
+
+
+def verificar_password(clave_plana, guardado):
+    """Verifica contraseña contra hash SHA-256 o texto plano legado."""
+    if not clave_plana or not guardado:
+        return False
+    guardado_s = str(guardado).strip()
+    if len(guardado_s) == 64 and all(c in "0123456789abcdefABCDEF" for c in guardado_s):
+        return hash_password(clave_plana) == guardado_s.lower()
+    return clave_plana == guardado_s
+
+
 def maximizar_ventana(root):
     """Ajusta y maximiza la ventana para ocupar toda la pantalla disponible."""
     try:
@@ -192,19 +217,27 @@ def maximizar_ventana(root):
 
 
 def validar_acceso_docente(cursor, usuario_ingresado, clave_ingresada):
-    """Valida usuarios tipo 'docente 1', 'docente 2', etc. con contraseña '1234'."""
+    """Valida docentes registrados en la tabla `docentes` y cuentas legacy 'docente N'."""
     u_limpio = " ".join((usuario_ingresado or "").strip().lower().split())
     c_limpia = (clave_ingresada or "").strip()
-    if not u_limpio or c_limpia != "1234":
+    if not u_limpio or not c_limpia:
         return None
 
-    cursor.execute("SELECT grupo, docente FROM grupos ORDER BY id ASC")
-    grupos_rows = cursor.fetchall()
+    try:
+        cursor.execute("SELECT usuario, nombre, grupo, password_hash FROM docentes")
+        for u_db, nom_db, grp_db, pwd_db in cursor.fetchall():
+            if u_limpio == str(u_db or "").strip().lower() and verificar_password(c_limpia, pwd_db):
+                return str(nom_db), str(grp_db), str(u_db)
+    except MySQLError:
+        pass
 
-    for idx, (grupo_db, docente_db) in enumerate(grupos_rows, start=1):
-        if u_limpio in (f"docente {idx}", f"docente{idx}"):
-            usuario_etiqueta = f"docente {idx}"
-            return docente_db, grupo_db, usuario_etiqueta
+    if c_limpia == "1234":
+        cursor.execute("SELECT grupo, docente FROM grupos ORDER BY id ASC")
+        grupos_rows = cursor.fetchall()
+        for idx, (grupo_db, docente_db) in enumerate(grupos_rows, start=1):
+            if u_limpio in (f"docente {idx}", f"docente{idx}"):
+                usuario_etiqueta = f"docente {idx}"
+                return docente_db, grupo_db, usuario_etiqueta
 
     return None
 
@@ -281,6 +314,15 @@ def inicializar_base_datos_principal():
                 grupo VARCHAR(30) NOT NULL UNIQUE,
                 docente VARCHAR(120) NOT NULL,
                 alumnos INT NOT NULL DEFAULT 0
+            ) ENGINE=InnoDB;
+
+            CREATE TABLE IF NOT EXISTS docentes (
+                id INT AUTO_INCREMENT PRIMARY KEY,
+                usuario VARCHAR(60) NOT NULL UNIQUE,
+                nombre VARCHAR(120) NOT NULL,
+                grupo VARCHAR(30) NOT NULL,
+                password_hash VARCHAR(128) NOT NULL,
+                creado_en TIMESTAMP DEFAULT CURRENT_TIMESTAMP
             ) ENGINE=InnoDB;
 
             CREATE TABLE IF NOT EXISTS alumnos (
@@ -389,6 +431,14 @@ def inicializar_base_datos_principal():
                 "INSERT IGNORE INTO grupos (grupo, docente, alumnos) VALUES (%s, %s, %s)",
                 fila,
             )
+
+        cur.execute("SELECT grupo, docente FROM grupos ORDER BY id ASC")
+        for idx, (grp_n, doc_n) in enumerate(cur.fetchall(), start=1):
+            cur.execute(
+                "INSERT IGNORE INTO docentes (usuario, nombre, grupo, password_hash) VALUES (%s, %s, %s, %s)",
+                (f"docente {idx}", doc_n, grp_n, hash_password("1234")),
+            )
+
         cur.execute("SELECT COUNT(*) FROM alumnos")
         if cur.fetchone()[0] == 0:
             cur.executemany(
@@ -494,30 +544,26 @@ def crear_barra_campanas_semaforo(app, parent, grupos_filtro=None):
     conteos, listas, lunes_str, domingo_str = obtener_datos_campanas_mysql(grupos_filtro=grupos_filtro)
     bg_barra = parent.cget("bg") if hasattr(parent, "cget") else app.WHITE
 
-    col_nivel_1 = "#34D399" if app.modo_oscuro else "#059669"
-    col_nivel_2 = "#A78BFA" if app.modo_oscuro else "#7C3AED"
-    col_nivel_3 = "#FB7185" if app.modo_oscuro else "#E11D48"
-
     config_botones = [
         (
             "verde",
-            col_nivel_1,
+            "#16A34A",
             app.GREEN_SOFT,
-            "Aviso Menta · 1 falta en la semana",
+            "Aviso Verde · 1 falta en la semana",
             "Alumnos con 1 falta en la semana",
         ),
         (
             "amarillo",
-            col_nivel_2,
+            "#EAB308",
             app.YELLOW_SOFT,
-            "Aviso Violeta · 2 faltas o 2 retardos",
+            "Aviso Amarillo · 2 faltas o 2 retardos",
             "Alumnos con 2 faltas o 2 retardos en la semana",
         ),
         (
             "rojo",
-            col_nivel_3,
+            "#DC2626",
             app.RED_SOFT,
-            "Aviso Coral · >2 faltas o retardos en la semana",
+            "Aviso Rojo · >2 faltas o retardos en la semana",
             "Alumnos con más de 2 faltas o retardos en una misma semana",
         ),
     ]
@@ -540,17 +586,17 @@ def crear_barra_campanas_semaforo(app, parent, grupos_filtro=None):
             if c == "rojo" and lst:
                 nombres_al = ", ".join(f"{x[1]} ({x[2]})" for x in lst[:5])
                 messagebox.showwarning(
-                    "Notificación crítica · Alerta Coral",
+                    "Notificación crítica · Alerta Roja",
                     f"Semana ({lun} al {dom}): {len(lst)} alumno(s) con más de 2 faltas o retardos:\n{nombres_al}",
                 )
             elif c == "amarillo" and lst:
                 messagebox.showinfo(
-                    "Notificación de prevención · Alerta Violeta",
+                    "Notificación de prevención · Alerta Amarilla",
                     f"Semana ({lun} al {dom}): {len(lst)} alumno(s) con 2 faltas o 2 retardos.",
                 )
             elif c == "verde" and lst:
                 messagebox.showinfo(
-                    "Notificación · Aviso Menta",
+                    "Notificación · Aviso Verde",
                     f"Semana ({lun} al {dom}): {len(lst)} alumno(s) con 1 falta.",
                 )
 
@@ -717,7 +763,7 @@ def construir_bloque_personalizacion_colores(app, parent, usuario_clave, al_guar
     combo_tema = ttk.Combobox(
         fila_preset, values=list(PALETAS_USUARIO.keys()), state="readonly", width=24
     )
-    combo_tema.set("Azul institucional")
+    combo_tema.set("Azul marino oscuro")
     combo_tema.pack(side="left", padx=(0, 8))
 
     vista_previa = tk.Frame(
@@ -1228,7 +1274,6 @@ class PanelDireccion:
     def pantalla_login(self):
         self.limpiar_raiz()
         maximizar_ventana(self.root)
-        login_bg = self.BG if self.modo_oscuro else self.WHITE
         login_input_bg = self.WHITE
         login_fg = self.TEXT_MAIN
 
@@ -1238,7 +1283,6 @@ class PanelDireccion:
         root_grid.grid_rowconfigure(0, weight=1)
         root_grid.grid_columnconfigure(0, weight=2, minsize=340)
         root_grid.grid_columnconfigure(1, weight=3, minsize=420)
-        
 
         panel_izq = tk.Frame(root_grid, bg=self.NAVY)
         panel_izq.grid(row=0, column=0, sticky="nsew")
@@ -1383,7 +1427,7 @@ class PanelDireccion:
             font=("Segoe UI", 10),
             bg=login_input_bg,
             fg=login_fg,
-            insertbackground=login_fg,       
+            insertbackground=login_fg,
             relief="flat",
             highlightthickness=1,
             highlightbackground=self.BORDER,
@@ -1514,6 +1558,7 @@ class PanelDireccion:
         nav = [
             ("⌂", "Inicio"),
             ("▦", "Grupos y Docentes"),
+            ("👤", "Registro Docentes"),
             ("✉", "Comunicados Oficiales"),
             ("📖", "Bitácora Directiva"),
             ("▦", "Calendario Oficial"),
@@ -1582,6 +1627,7 @@ class PanelDireccion:
         for q_txt, q_dest in [
             ("Inicio", "Inicio"),
             ("Grupos", "Grupos y Docentes"),
+            ("Docentes", "Registro Docentes"),
             ("Alertas", "Módulo de Alertas"),
             ("Comunicados", "Comunicados Oficiales"),
             ("Reportes", "Reportes Periódicos"),
@@ -1771,6 +1817,7 @@ class PanelDireccion:
         subtitulos = {
             "Inicio": "Resumen general de la actividad escolar",
             "Grupos y Docentes": "Organización académica y personal docente por grupo",
+            "Registro Docentes": "Alta, edición y asignación de contraseñas para docentes",
             "Comunicados Oficiales": "Envío y visualización de avisos a la comunidad",
             "Bitácora Directiva": "Registro diario de incidencias y acuerdos institucionales",
             "Calendario Oficial": "Organización de fechas, horas y eventos escolares",
@@ -1784,6 +1831,7 @@ class PanelDireccion:
         rutas = {
             "Inicio": self.pagina_inicio,
             "Grupos y Docentes": self.pagina_grupos,
+            "Registro Docentes": self.pagina_registro_docentes,
             "Comunicados Oficiales": self.pagina_comunicados,
             "Bitácora Directiva": self.pagina_bitacora,
             "Calendario Oficial": self.pagina_calendario,
@@ -1794,6 +1842,218 @@ class PanelDireccion:
             "Configuración": self.pagina_configuracion,
         }
         rutas.get(pagina, self.pagina_inicio)()
+
+    def pagina_registro_docentes(self):
+        sec_form = self.seccion(self.contenido, "Registrar nuevo docente y asignar contraseña")
+        sec_form.pack(fill="x", padx=18, pady=(14, 6))
+        box_f = sec_form.body
+
+        grupos_existentes = [g[1] for g in self.obtener_grupos()]
+        if not grupos_existentes:
+            grupos_existentes = ["1° A"]
+
+        grid_f = tk.Frame(box_f, bg=self.WHITE)
+        grid_f.pack(fill="x")
+        for c_i in range(4):
+            grid_f.grid_columnconfigure(c_i, weight=1, uniform="doc_reg")
+
+        tk.Label(grid_f, text="Usuario de acceso", bg=self.WHITE, fg=self.TEXT_MAIN, font=("Segoe UI", 8, "bold")).grid(row=0, column=0, sticky="w", padx=(0, 6))
+        ent_usuario = tk.Entry(
+            grid_f,
+            font=("Segoe UI", 9),
+            bg=self.WHITE,
+            fg=self.TEXT_MAIN,
+            relief="flat",
+            highlightthickness=1,
+            highlightbackground=self.BORDER,
+            highlightcolor=self.PURPLE,
+            bd=0,
+        )
+        ent_usuario.grid(row=1, column=0, sticky="ew", ipady=6, padx=(0, 6))
+
+        tk.Label(grid_f, text="Nombre del docente", bg=self.WHITE, fg=self.TEXT_MAIN, font=("Segoe UI", 8, "bold")).grid(row=0, column=1, sticky="w", padx=6)
+        ent_nombre = tk.Entry(
+            grid_f,
+            font=("Segoe UI", 9),
+            bg=self.WHITE,
+            fg=self.TEXT_MAIN,
+            relief="flat",
+            highlightthickness=1,
+            highlightbackground=self.BORDER,
+            highlightcolor=self.PURPLE,
+            bd=0,
+        )
+        ent_nombre.grid(row=1, column=1, sticky="ew", ipady=6, padx=6)
+
+        tk.Label(grid_f, text="Grupo asignado", bg=self.WHITE, fg=self.TEXT_MAIN, font=("Segoe UI", 8, "bold")).grid(row=0, column=2, sticky="w", padx=6)
+        combo_grupo = ttk.Combobox(grid_f, values=grupos_existentes, font=("Segoe UI", 9))
+        combo_grupo.set(grupos_existentes[0])
+        combo_grupo.grid(row=1, column=2, sticky="ew", padx=6)
+
+        tk.Label(grid_f, text="Contraseña", bg=self.WHITE, fg=self.TEXT_MAIN, font=("Segoe UI", 8, "bold")).grid(row=0, column=3, sticky="w", padx=(6, 0))
+        box_pwd = tk.Frame(grid_f, bg=self.WHITE)
+        box_pwd.grid(row=1, column=3, sticky="ew", padx=(6, 0))
+        ent_clave = tk.Entry(
+            box_pwd,
+            show="•",
+            font=("Segoe UI", 9),
+            bg=self.WHITE,
+            fg=self.TEXT_MAIN,
+            relief="flat",
+            highlightthickness=1,
+            highlightbackground=self.BORDER,
+            highlightcolor=self.PURPLE,
+            bd=0,
+        )
+        ent_clave.pack(side="left", fill="x", expand=True, ipady=6)
+
+        def toggle_pwd():
+            if ent_clave.cget("show"):
+                ent_clave.configure(show="")
+                btn_ver.configure(text="Ocultar")
+            else:
+                ent_clave.configure(show="•")
+                btn_ver.configure(text="Ver")
+
+        btn_ver = tk.Button(
+            box_pwd,
+            text="Ver",
+            command=toggle_pwd,
+            bg=self.LAVENDER,
+            fg=self.TEXT_SOFT,
+            font=("Segoe UI", 8, "bold"),
+            bd=0,
+            padx=8,
+            pady=5,
+            cursor="hand2",
+            relief="flat",
+        )
+        btn_ver.pack(side="left", padx=(4, 0))
+
+        def guardar_docente():
+            usr = " ".join(ent_usuario.get().strip().split())
+            nom = " ".join(ent_nombre.get().strip().split())
+            grp = combo_grupo.get().strip()
+            pwd = ent_clave.get().strip()
+            if not usr or not nom or not grp or not pwd:
+                messagebox.showwarning("Campos incompletos", "Completa usuario, nombre, grupo y contraseña.")
+                return
+            if len(pwd) < 4:
+                messagebox.showwarning("Contraseña corta", "La contraseña debe tener al menos 4 caracteres.")
+                return
+
+            db = None
+            cur = None
+            try:
+                db = self.conectar(incluir_bd=True)
+                cur = db.cursor()
+                cur.execute("SELECT id FROM grupos WHERE grupo=%s", (grp,))
+                if not cur.fetchone():
+                    cur.execute("INSERT INTO grupos (grupo, docente, alumnos) VALUES (%s, %s, 0)", (grp, nom))
+                else:
+                    cur.execute("UPDATE grupos SET docente=%s WHERE grupo=%s", (nom, grp))
+
+                cur.execute(
+                    """
+                    INSERT INTO docentes (usuario, nombre, grupo, password_hash)
+                    VALUES (%s, %s, %s, %s)
+                    ON DUPLICATE KEY UPDATE nombre=VALUES(nombre), grupo=VALUES(grupo), password_hash=VALUES(password_hash)
+                    """,
+                    (usr, nom, grp, hash_password(pwd)),
+                )
+                db.commit()
+                messagebox.showinfo("Docente registrado", f"Se guardó el acceso para '{usr}' ({nom}) en el grupo {grp}.")
+                self.mostrar("Registro Docentes")
+            except MySQLError as e:
+                messagebox.showerror("Error MySQL", str(e))
+            finally:
+                cerrar_conexion(db, cur)
+
+        barra_acc = tk.Frame(box_f, bg=self.WHITE)
+        barra_acc.pack(fill="x", pady=(10, 0))
+        self.boton(barra_acc, "＋ Guardar docente y contraseña", guardar_docente, self.GOLD, "#FFFFFF").pack(side="left")
+
+        sec_tabla = self.seccion(self.contenido, "Docentes registrados y credenciales activas")
+        sec_tabla.pack(fill="both", expand=True, padx=18, pady=6)
+
+        filas_doc = []
+        db = None
+        cur = None
+        try:
+            db = self.conectar(incluir_bd=True)
+            cur = db.cursor()
+            cur.execute("SELECT id, usuario, nombre, grupo FROM docentes ORDER BY id ASC")
+            for did, dusr, dnom, dgrp in cur.fetchall():
+                filas_doc.append((did, dusr, dnom, dgrp, "••••••••"))
+        except MySQLError as e:
+            messagebox.showerror("Error MySQL", str(e))
+        finally:
+            cerrar_conexion(db, cur)
+
+        tabla_doc = self.crear_tabla(
+            sec_tabla.body,
+            ("ID", "Usuario", "Docente", "Grupo", "Contraseña"),
+            filas_doc,
+            {"Usuario": 130, "Docente": 200, "Grupo": 90, "Contraseña": 110},
+            7,
+        )
+
+        barra_t = tk.Frame(sec_tabla.body, bg=self.WHITE)
+        barra_t.pack(fill="x", pady=(8, 0))
+
+        def cambiar_contrasena_sel():
+            if not tabla_doc.selection():
+                messagebox.showwarning("Selecciona", "Selecciona un docente de la tabla.")
+                return
+            vals = tabla_doc.item(tabla_doc.selection()[0], "values")
+            doc_id, usr_sel, nom_sel = int(vals[0]), vals[1], vals[2]
+            datos = self.formulario_modal(
+                f"Cambiar contraseña · {usr_sel}",
+                [("Nueva contraseña (mín. 4 caracteres)", "", None)],
+            )
+            if not datos:
+                return
+            nueva_pwd = datos["Nueva contraseña (mín. 4 caracteres)"]
+            if len(nueva_pwd) < 4:
+                messagebox.showwarning("Contraseña corta", "La contraseña debe tener al menos 4 caracteres.")
+                return
+            db_u = None
+            cur_u = None
+            try:
+                db_u = self.conectar(incluir_bd=True)
+                cur_u = db_u.cursor()
+                cur_u.execute("UPDATE docentes SET password_hash=%s WHERE id=%s", (hash_password(nueva_pwd), doc_id))
+                db_u.commit()
+                messagebox.showinfo("Contraseña actualizada", f"Se actualizó la contraseña de {nom_sel} ({usr_sel}).")
+                self.mostrar("Registro Docentes")
+            except MySQLError as e:
+                messagebox.showerror("Error MySQL", str(e))
+            finally:
+                cerrar_conexion(db_u, cur_u)
+
+        def eliminar_docente_sel():
+            if not tabla_doc.selection():
+                messagebox.showwarning("Selecciona", "Selecciona un docente de la tabla.")
+                return
+            vals = tabla_doc.item(tabla_doc.selection()[0], "values")
+            doc_id, usr_sel, nom_sel = int(vals[0]), vals[1], vals[2]
+            if not messagebox.askyesno("Eliminar docente", f"¿Deseas eliminar el usuario '{usr_sel}' ({nom_sel})?"):
+                return
+            db_d = None
+            cur_d = None
+            try:
+                db_d = self.conectar(incluir_bd=True)
+                cur_d = db_d.cursor()
+                cur_d.execute("DELETE FROM docentes WHERE id=%s", (doc_id,))
+                db_d.commit()
+                self.mostrar("Registro Docentes")
+            except MySQLError as e:
+                messagebox.showerror("Error MySQL", str(e))
+            finally:
+                cerrar_conexion(db_d, cur_d)
+
+        self.boton(barra_t, "Cambiar contraseña", cambiar_contrasena_sel, self.PURPLE, "#FFFFFF").pack(side="left", padx=(0, 6))
+        self.boton(barra_t, "Eliminar docente", eliminar_docente_sel, self.RED, "#FFFFFF").pack(side="left")
 
     def obtener_metricas(self):
         data = {}
@@ -2075,7 +2335,7 @@ class PanelDireccion:
             stats_row.pack(fill="x", pady=(0, 10))
 
             resumen_items = [
-                (f"DOCENTE {idx_doc} (CLAVE: 1234)", docente, self.PURPLE),
+                (f"DOCENTE {idx_doc}", docente, self.PURPLE),
                 ("ALUMNOS", str(total_al), self.TEAL),
                 ("RETARDOS", str(retardos_g), self.GOLD),
                 ("FALTAS", str(faltas_g), self.RED),
@@ -3736,7 +3996,7 @@ class PanelDocente:
         subtitulos = {
             "Inicio": f"Usuario: {self.usuario_login} · Docente: {self.docente_nombre} · Grupo exclusivo: {grupo_actual}",
             "Mis Alumnos": f"Alumnos inscritos en el grupo {grupo_actual}",
-            "Asistencia": f"Registro diario de asistencia · Grupo {grupo_actual}",
+            "Asistencia": f"Pase de lista rápido · Grupo {grupo_actual}",
             "Justificantes": f"Justificantes del grupo {grupo_actual}",
             "Horario de Clases": f"Horario semanal · Grupo {grupo_actual}",
             "Reportar Incidencia": f"Incidencias de conducta · Grupo {grupo_actual}",
@@ -3777,16 +4037,155 @@ class PanelDocente:
 
     def pagina_inicio_docente(self):
         grupo_actual = self.grupos[0] if self.grupos else "Sin grupo"
+        alumnos = self.obtener_alumnos_docente()
+        total_al = len(alumnos)
 
-        sec = self.seccion(self.contenido, f"Panel exclusivo · {self.usuario_login} ({self.docente_nombre}) · Grupo: {grupo_actual}")
-        sec.pack(fill="x", padx=18, pady=(12, 8))
-        box = sec.body
-        btns = tk.Frame(box, bg=self.WHITE)
-        btns.pack(fill="x")
-        self.boton(btns, "Registrar asistencia", lambda: self.mostrar("Asistencia"), self.GOLD, "#FFFFFF").pack(side="left", padx=(0, 6))
-        self.boton(btns, "Ver mis alumnos", lambda: self.mostrar("Mis Alumnos"), self.PURPLE, "#FFFFFF").pack(side="left", padx=(0, 6))
-        self.boton(btns, "Reportar incidencia", lambda: self.mostrar("Reportar Incidencia"), self.RED, "#FFFFFF").pack(side="left", padx=(0, 6))
-        self.boton(btns, "Resumen del grupo", lambda: self.mostrar("Resumen del Grupo"), self.LAVENDER, self.TEXT_SOFT).pack(side="left")
+        presentes_hoy = 0
+        retardos_hoy = 0
+        faltas_hoy = 0
+        registradas_hoy = 0
+        db = None
+        cur = None
+        try:
+            db = self.conectar(incluir_bd=True)
+            cur = db.cursor()
+            if alumnos:
+                ids = [a[0] for a in alumnos]
+                ph = ",".join(["%s"] * len(ids))
+                cur.execute(
+                    f"""
+                    SELECT
+                        SUM(CASE WHEN estado='Presente' THEN 1 ELSE 0 END),
+                        SUM(CASE WHEN estado='Retardo' THEN 1 ELSE 0 END),
+                        SUM(CASE WHEN estado='Falta' THEN 1 ELSE 0 END),
+                        COUNT(*)
+                    FROM asistencias
+                    WHERE fecha=%s AND alumno_id IN ({ph})
+                    """,
+                    (date.today().isoformat(), *ids),
+                )
+                row = cur.fetchone()
+                if row:
+                    presentes_hoy = int(row[0] or 0)
+                    retardos_hoy = int(row[1] or 0)
+                    faltas_hoy = int(row[2] or 0)
+                    registradas_hoy = int(row[3] or 0)
+        except MySQLError:
+            pass
+        finally:
+            cerrar_conexion(db, cur)
+
+        alertas_al = [a for a in alumnos if int(a[4]) >= UMBRAL_FALTAS or int(a[3]) >= UMBRAL_FALTAS]
+
+        kpi_row = tk.Frame(self.contenido, bg=self.BG)
+        kpi_row.pack(fill="x", padx=18, pady=(12, 8))
+
+        kpis = [
+            (str(registradas_hoy), "Registradas hoy", self.PURPLE),
+            (str(faltas_hoy), "Faltas hoy", self.RED),
+            (str(retardos_hoy), "Retardos hoy", "#EAB308"),
+        ]
+        for idx, (val, lbl, col) in enumerate(kpis):
+            c = tk.Frame(
+                kpi_row,
+                bg=self.WHITE,
+                highlightbackground=col,
+                highlightthickness=2,
+                padx=16,
+                pady=12,
+            )
+            c.pack(side="left", fill="both", expand=True, padx=(0 if idx == 0 else 8, 0))
+            tk.Label(c, text=val, bg=self.WHITE, fg=self.TEXT_MAIN, font=("Segoe UI", 20, "bold"), anchor="w").pack(anchor="w")
+            tk.Label(c, text=lbl, bg=self.WHITE, fg=self.MUTED, font=("Segoe UI", 8, "bold"), anchor="w").pack(anchor="w")
+
+        grid = tk.Frame(self.contenido, bg=self.BG)
+        grid.pack(fill="x", padx=18, pady=(0, 8))
+        grid.columnconfigure(0, weight=3)
+        grid.columnconfigure(1, weight=2)
+
+        sec_asis = self.seccion(grid, "Estado de Asistencia (Hoy)")
+        sec_asis.grid(row=0, column=0, sticky="nsew", padx=(0, 6))
+        box_asis = sec_asis.body
+
+        top_asis = tk.Frame(box_asis, bg=self.WHITE)
+        top_asis.pack(fill="x", pady=(0, 10))
+        tk.Label(
+            top_asis,
+            text=f"Grupo {grupo_actual} · {registradas_hoy}/{total_al} registrados",
+            bg=self.WHITE,
+            fg=self.MUTED,
+            font=("Segoe UI", 8, "bold"),
+        ).pack(side="left")
+        self.boton(top_asis, "Pasar lista ahora", lambda: self.mostrar("Asistencia"), self.GOLD, "#FFFFFF", True).pack(side="right")
+
+        max_val = max(total_al, 1)
+        for label, count, color in [
+            ("Presentes", presentes_hoy, self.GOLD),
+            ("Retardos", retardos_hoy, "#EAB308"),
+            ("Faltas", faltas_hoy, self.RED),
+        ]:
+            line = tk.Frame(box_asis, bg=self.WHITE)
+            line.pack(fill="x", pady=3)
+            tk.Label(line, text=label, bg=self.WHITE, fg=self.TEXT_MAIN, font=("Segoe UI", 8, "bold"), width=10, anchor="w").pack(side="left")
+            tk.Label(line, text=str(count), bg=self.WHITE, fg=color, font=("Segoe UI", 9, "bold"), width=5).pack(side="right")
+
+            barbg = tk.Frame(box_asis, bg=self.BORDER, height=10)
+            barbg.pack(fill="x", pady=(0, 6))
+            bar = tk.Frame(barbg, bg=color, height=10)
+            bar.place(relx=0, rely=0, relheight=1, relwidth=min(count / max_val, 1))
+
+        sec_alt = self.seccion(grid, "Alertas del grupo")
+        sec_alt.grid(row=0, column=1, sticky="nsew", padx=(6, 0))
+        box_alt = sec_alt.body
+
+        if alertas_al:
+            caja_al = tk.Frame(
+                box_alt,
+                bg=self.RED_SOFT,
+                highlightbackground=self.RED,
+                highlightthickness=1,
+                padx=12,
+                pady=10,
+            )
+            caja_al.pack(fill="x")
+            tk.Label(
+                caja_al,
+                text=f"{len(alertas_al)} alumno(s) con alertas de asistencia",
+                bg=self.RED_SOFT,
+                fg=self.TEXT_SOFT,
+                font=("Segoe UI", 9, "bold"),
+                anchor="w",
+            ).pack(fill="x", pady=(0, 8))
+            self.boton(caja_al, "Revisar alumnos", lambda: self.mostrar("Mis Alumnos"), self.NAVY, self.TEXT_NAV, True).pack(anchor="e")
+        else:
+            tk.Label(
+                box_alt,
+                text="Sin alertas críticas en el grupo.",
+                bg=self.GREEN_SOFT,
+                fg=self.TEXT_SOFT,
+                font=("Segoe UI", 9, "bold"),
+                padx=12,
+                pady=10,
+                anchor="w",
+            ).pack(fill="x")
+
+        sec_lista = self.seccion(self.contenido, f"Lista de alumnos · Grupo {grupo_actual}")
+        sec_lista.pack(fill="both", expand=True, padx=18, pady=(0, 14))
+        for idx_a, (_, nom_a, _, ret_a, fal_a) in enumerate(alumnos[:8], start=1):
+            if int(fal_a) >= UMBRAL_FALTAS:
+                estado_txt = f"Alerta ({fal_a} faltas, {ret_a} retardos)"
+                b_bg, b_fg = self.RED_SOFT, self.TEXT_SOFT
+            elif int(ret_a) > 0:
+                estado_txt = f"Seguimiento ({fal_a} faltas, {ret_a} retardos)"
+                b_bg, b_fg = self.YELLOW_SOFT, self.TEXT_SOFT
+            else:
+                estado_txt = "Regular"
+                b_bg, b_fg = self.BLUE_SOFT, self.TEXT_SOFT
+
+            fila_a = tk.Frame(sec_lista.body, bg=self.BG, padx=12, pady=7)
+            fila_a.pack(fill="x", pady=(0, 5))
+            tk.Label(fila_a, text=f"{idx_a}. {nom_a}", bg=self.BG, fg=self.TEXT_MAIN, font=("Segoe UI", 9, "bold")).pack(side="left")
+            tk.Label(fila_a, text=estado_txt, bg=b_bg, fg=b_fg, font=("Segoe UI", 8, "bold"), padx=8, pady=2).pack(side="right")
 
     def pagina_mis_alumnos(self):
         sec = self.seccion(self.contenido, f"Alumnos del grupo {', '.join(self.grupos)}")
@@ -3795,8 +4194,6 @@ class PanelDocente:
         actions = tk.Frame(box, bg=self.WHITE)
         actions.pack(fill="x", pady=(0, 8))
         self.boton(actions, "Seguimiento", self.seguimiento_docente, self.GOLD, "#FFFFFF").pack(side="left", padx=(0, 6))
-        self.boton(actions, "Editar alumno", self.editar_alumno_docente, self.DARK, self.TEXT_NAV).pack(side="left", padx=(0, 6))
-        self.boton(actions, "Eliminar alumno", self.eliminar_alumno_docente, self.RED, "#FFFFFF").pack(side="left", padx=(0, 6))
         self.boton(actions, "Actualizar", lambda: self.mostrar("Mis Alumnos"), self.BG, self.TEXT_MAIN).pack(side="left")
 
         filas = []
@@ -3813,70 +4210,6 @@ class PanelDocente:
                 self.tabla_alumnos_doc.item(item, tags=("falta",))
             elif int(vals[3]) > 0:
                 self.tabla_alumnos_doc.item(item, tags=("retardo",))
-
-    def editar_alumno_docente(self):
-        tabla = getattr(self, "tabla_alumnos_doc", None)
-        if not tabla or not tabla.selection():
-            messagebox.showwarning("Selecciona", "Selecciona un alumno de la tabla.")
-            return
-        vals = tabla.item(tabla.selection()[0], "values")
-        alumno_id = int(vals[0])
-        datos = self.formulario_modal(
-            "Editar alumno",
-            [
-                ("Nombre completo", vals[1], None),
-                ("Retardos", vals[3], None),
-                ("Faltas", vals[4], None),
-            ],
-        )
-        if not datos:
-            return
-        try:
-            ret_val = int(datos["Retardos"])
-            fal_val = int(datos["Faltas"])
-            if ret_val < 0 or fal_val < 0:
-                raise ValueError
-        except ValueError:
-            messagebox.showwarning("Valor inválido", "Retardos y faltas deben ser números enteros no negativos.")
-            return
-        db = None
-        cur = None
-        try:
-            db = self.conectar(incluir_bd=True)
-            cur = db.cursor()
-            cur.execute(
-                "UPDATE alumnos SET nombre=%s, retardos=%s, faltas=%s WHERE id=%s",
-                (datos["Nombre completo"], ret_val, fal_val, alumno_id),
-            )
-            db.commit()
-            self.mostrar("Mis Alumnos")
-        except MySQLError as e:
-            messagebox.showerror("Error MySQL", str(e))
-        finally:
-            cerrar_conexion(db, cur)
-
-    def eliminar_alumno_docente(self):
-        tabla = getattr(self, "tabla_alumnos_doc", None)
-        if not tabla or not tabla.selection():
-            messagebox.showwarning("Selecciona", "Selecciona un alumno de la tabla.")
-            return
-        vals = tabla.item(tabla.selection()[0], "values")
-        alumno_id, nombre_al = int(vals[0]), vals[1]
-        if not messagebox.askyesno("Eliminar alumno", f"¿Deseas eliminar a '{nombre_al}' de tu grupo?"):
-            return
-        db = None
-        cur = None
-        try:
-            db = self.conectar(incluir_bd=True)
-            cur = db.cursor()
-            cur.execute("DELETE FROM alumnos WHERE id=%s", (alumno_id,))
-            sincronizar_conteo_grupos(cur)
-            db.commit()
-            self.mostrar("Mis Alumnos")
-        except MySQLError as e:
-            messagebox.showerror("Error MySQL", str(e))
-        finally:
-            cerrar_conexion(db, cur)
 
     def seguimiento_docente(self):
         tabla = getattr(self, "tabla_alumnos_doc", None)
@@ -3906,75 +4239,242 @@ class PanelDocente:
         finally:
             cerrar_conexion(db, cur)
 
-    def pagina_asistencia(self):
-        sec = self.seccion(self.contenido, f"Registrar asistencia diaria · Grupo {', '.join(self.grupos)}")
-        sec.pack(fill="x", padx=18, pady=(14, 6))
-        box = sec.body
-        alumnos = self.obtener_alumnos_docente()
-        if not alumnos:
-            tk.Label(box, text="No hay alumnos asignados.", bg=self.WHITE, fg=self.TEXT_MAIN).pack(anchor="w")
-            return
-        opts = {f"{a[0]} · {a[1]} ({a[2]})": a[0] for a in alumnos}
-        alumno_var = tk.StringVar(value=next(iter(opts)))
-        estado_var = tk.StringVar(value="Presente")
-        form = tk.Frame(box, bg=self.WHITE)
-        form.pack(fill="x")
-        fg_l = self.TEXT_MAIN
-        tk.Label(form, text="Alumno", bg=self.WHITE, fg=fg_l, font=("Segoe UI", 8, "bold")).pack(anchor="w")
-        ttk.Combobox(form, textvariable=alumno_var, values=list(opts), state="readonly").pack(fill="x", pady=(2, 8))
-        tk.Label(form, text="Estado", bg=self.WHITE, fg=fg_l, font=("Segoe UI", 8, "bold")).pack(anchor="w")
-        ttk.Combobox(form, textvariable=estado_var, values=["Presente", "Retardo", "Falta"], state="readonly").pack(fill="x", pady=(2, 8))
+    def _aplicar_delta_contador_alumno(self, cur, alumno_id, estado_nuevo, signo):
+        """Suma (+1) o revierte (-1) retardos/faltas y su equivalencia (3 retardos = 1 falta)."""
+        if estado_nuevo == "Retardo":
+            if signo == 1:
+                cur.execute("UPDATE alumnos SET retardos = retardos + 1 WHERE id=%s", (alumno_id,))
+                cur.execute("SELECT retardos FROM alumnos WHERE id=%s", (alumno_id,))
+                r = int(cur.fetchone()[0] or 0)
+                if r > 0 and r % UMBRAL_FALTAS == 0:
+                    cur.execute("UPDATE alumnos SET faltas = faltas + 1 WHERE id=%s", (alumno_id,))
+            else:
+                cur.execute("SELECT retardos FROM alumnos WHERE id=%s", (alumno_id,))
+                r_antes = int(cur.fetchone()[0] or 0)
+                if r_antes > 0:
+                    if r_antes % UMBRAL_FALTAS == 0:
+                        cur.execute("UPDATE alumnos SET faltas = GREATEST(0, faltas - 1) WHERE id=%s", (alumno_id,))
+                    cur.execute("UPDATE alumnos SET retardos = GREATEST(0, retardos - 1) WHERE id=%s", (alumno_id,))
+        elif estado_nuevo == "Falta":
+            if signo == 1:
+                cur.execute("UPDATE alumnos SET faltas = faltas + 1 WHERE id=%s", (alumno_id,))
+            else:
+                cur.execute("UPDATE alumnos SET faltas = GREATEST(0, faltas - 1) WHERE id=%s", (alumno_id,))
 
-        def guardar():
-            alumno_id = opts.get(alumno_var.get())
-            if not alumno_id:
+    def _marcar_asistencia_rapida(self, alumno_id, nombre_alumno, grupo_alumno, codigo_boton):
+        """Registra o actualiza con un clic: A=Presente, F=Falta, R=Retardo, J=Justificante."""
+        mapa_estados = {
+            "A": "Presente",
+            "F": "Falta",
+            "R": "Retardo",
+            "J": "Justificante",
+        }
+        nuevo_estado = mapa_estados[codigo_boton]
+        hoy = date.today().isoformat()
+
+        motivo_just = ""
+        if codigo_boton == "J":
+            datos = self.formulario_modal(
+                "Justificante rápido",
+                [(f"Motivo de justificante · {nombre_alumno}", "Justificante médico / familiar", None)],
+            )
+            if not datos:
                 return
-            hoy = date.today().isoformat()
-            estado = estado_var.get()
-            db_g = None
-            cur_g = None
-            try:
-                db_g = self.conectar(incluir_bd=True)
-                cur_g = db_g.cursor()
-                cur_g.execute("SELECT 1 FROM asistencias WHERE alumno_id=%s AND fecha=%s", (alumno_id, hoy))
-                if cur_g.fetchone():
-                    messagebox.showwarning("Aviso", "Ya hay asistencia registrada para este alumno hoy.")
-                    return
-                cur_g.execute(
-                    "INSERT INTO asistencias (alumno_id, fecha, estado) VALUES (%s, %s, %s)",
-                    (alumno_id, hoy, estado),
-                )
-                if estado == "Retardo":
-                    cur_g.execute("UPDATE alumnos SET retardos = retardos + 1 WHERE id=%s", (alumno_id,))
-                    cur_g.execute("SELECT retardos FROM alumnos WHERE id=%s", (alumno_id,))
-                    r = cur_g.fetchone()[0]
-                    if r % UMBRAL_FALTAS == 0:
-                        cur_g.execute("UPDATE alumnos SET faltas = faltas + 1 WHERE id=%s", (alumno_id,))
-                elif estado == "Falta":
-                    cur_g.execute("UPDATE alumnos SET faltas = faltas + 1 WHERE id=%s", (alumno_id,))
-                db_g.commit()
-                messagebox.showinfo("Guardado", "Asistencia registrada correctamente.")
-                self.mostrar("Asistencia")
-            except MySQLError as e:
-                messagebox.showerror("Error", str(e))
-            finally:
-                cerrar_conexion(db_g, cur_g)
+            motivo_just = datos[f"Motivo de justificante · {nombre_alumno}"]
 
-        btns = tk.Frame(box, bg=self.WHITE)
-        btns.pack(fill="x", pady=(4, 0))
-        self.boton(btns, "Guardar asistencia", guardar, self.GOLD, "#FFFFFF").pack(side="left", padx=(0, 6))
-        self.boton(btns, "⬆ Carga masiva asistencia", self.carga_masiva_asistencia, self.PURPLE, "#FFFFFF").pack(side="left")
-
-        sec_hist = self.seccion(self.contenido, "Historial reciente de asistencia")
-        sec_hist.pack(fill="both", padx=18, pady=6)
-        rows = []
         db = None
         cur = None
         try:
             db = self.conectar(incluir_bd=True)
             cur = db.cursor()
-            placeholders = ",".join(["%s"] * len(self.grupos)) if self.grupos else "'__NONE__'"
             cur.execute(
+                "SELECT id, estado FROM asistencias WHERE alumno_id=%s AND fecha=%s",
+                (alumno_id, hoy),
+            )
+            existente = cur.fetchone()
+
+            if existente:
+                id_asis, estado_anterior = existente
+                if estado_anterior == nuevo_estado and codigo_boton != "J":
+                    return
+                self._aplicar_delta_contador_alumno(cur, alumno_id, estado_anterior, -1)
+                cur.execute(
+                    "UPDATE asistencias SET estado=%s WHERE id=%s",
+                    (nuevo_estado, id_asis),
+                )
+            else:
+                cur.execute(
+                    "INSERT INTO asistencias (alumno_id, fecha, estado) VALUES (%s, %s, %s)",
+                    (alumno_id, hoy, nuevo_estado),
+                )
+
+            self._aplicar_delta_contador_alumno(cur, alumno_id, nuevo_estado, 1)
+
+            if codigo_boton == "J":
+                cur.execute(
+                    "INSERT INTO justificantes (alumno, grupo, fecha, motivo, estado) VALUES (%s, %s, %s, %s, 'Pendiente')",
+                    (nombre_alumno, grupo_alumno, hoy, motivo_just),
+                )
+
+            db.commit()
+            self.mostrar("Asistencia")
+        except MySQLError as e:
+            messagebox.showerror("Error MySQL", str(e))
+        finally:
+            cerrar_conexion(db, cur)
+
+    def pagina_asistencia(self):
+        grupo_actual = self.grupos[0] if self.grupos else "Sin grupo"
+        hoy = date.today().isoformat()
+        alumnos = self.obtener_alumnos_docente()
+
+        estados_hoy = {}
+        db = None
+        cur = None
+        try:
+            db = self.conectar(incluir_bd=True)
+            cur = db.cursor()
+            if alumnos:
+                ids = [a[0] for a in alumnos]
+                ph = ",".join(["%s"] * len(ids))
+                cur.execute(
+                    f"SELECT alumno_id, estado FROM asistencias WHERE fecha=%s AND alumno_id IN ({ph})",
+                    (hoy, *ids),
+                )
+                estados_hoy = {int(al_id): est for al_id, est in cur.fetchall()}
+        except MySQLError as e:
+            messagebox.showerror("Error MySQL", str(e))
+        finally:
+            cerrar_conexion(db, cur)
+
+        sec = self.seccion(self.contenido, f"Pase de lista rápido · Grupo {grupo_actual} ({hoy})")
+        sec.pack(fill="both", expand=True, padx=18, pady=(14, 6))
+        box = sec.body
+
+        if not alumnos:
+            tk.Label(box, text="No hay alumnos asignados en este grupo.", bg=self.WHITE, fg=self.TEXT_MAIN).pack(anchor="w")
+            return
+
+        barra_sup = tk.Frame(box, bg=self.WHITE)
+        barra_sup.pack(fill="x", pady=(0, 10))
+        tk.Label(
+            barra_sup,
+            text="A = Asistencia   |   F = Falta   |   R = Retardo   |   J = Justificante",
+            bg=self.BLUE_SOFT,
+            fg=self.TEXT_SOFT,
+            font=("Segoe UI", 8, "bold"),
+            padx=10,
+            pady=6,
+        ).pack(side="left")
+
+        def marcar_todos_presentes():
+            if not messagebox.askyesno("Marcar asistencia", "¿Marcar con 'A' (Asistencia) a todos los alumnos pendientes de hoy?"):
+                return
+            db_t = None
+            cur_t = None
+            try:
+                db_t = self.conectar(incluir_bd=True)
+                cur_t = db_t.cursor()
+                for al_id, _, _, _, _ in alumnos:
+                    if int(al_id) not in estados_hoy:
+                        cur_t.execute(
+                            "INSERT INTO asistencias (alumno_id, fecha, estado) VALUES (%s, %s, 'Presente')",
+                            (al_id, hoy),
+                        )
+                db_t.commit()
+                self.mostrar("Asistencia")
+            except MySQLError as e:
+                messagebox.showerror("Error MySQL", str(e))
+            finally:
+                cerrar_conexion(db_t, cur_t)
+
+        self.boton(barra_sup, "⬆ Carga masiva", self.carga_masiva_asistencia, self.PURPLE, "#FFFFFF").pack(side="right", padx=(6, 0))
+        self.boton(barra_sup, "✓ Todos A", marcar_todos_presentes, self.GOLD, "#FFFFFF").pack(side="right")
+
+        head_lista = tk.Frame(box, bg=self.NAVY, padx=12, pady=8)
+        head_lista.pack(fill="x", pady=(0, 4))
+        tk.Label(head_lista, text="NOMBRE DEL ALUMNO", bg=self.NAVY, fg=self.TEXT_NAV, font=("Segoe UI", 8, "bold")).pack(side="left")
+        tk.Label(head_lista, text="MARCAR (A / F / R / J)", bg=self.NAVY, fg=self.TEXT_NAV, font=("Segoe UI", 8, "bold")).pack(side="right")
+
+        botones_def = [
+            ("A", "Presente", "#16A34A", "#FFFFFF"),
+            ("F", "Falta", "#DC2626", "#FFFFFF"),
+            ("R", "Retardo", "#EAB308", "#0F172A"),
+            ("J", "Justificante", "#2563EB", "#FFFFFF"),
+        ]
+
+        for idx, (al_id, nom_al, gpo_al, ret_al, fal_al) in enumerate(alumnos, start=1):
+            est_actual = estados_hoy.get(int(al_id))
+            fila_bg = self.BG if idx % 2 == 1 else self.WHITE
+            fila = tk.Frame(
+                box,
+                bg=fila_bg,
+                padx=12,
+                pady=7,
+                highlightbackground=self.BORDER,
+                highlightthickness=1,
+            )
+            fila.pack(fill="x", pady=(0, 4))
+
+            info_izq = tk.Frame(fila, bg=fila_bg)
+            info_izq.pack(side="left", fill="x", expand=True)
+
+            tk.Label(
+                info_izq,
+                text=f"{idx}. {nom_al}",
+                bg=fila_bg,
+                fg=self.TEXT_MAIN,
+                font=("Segoe UI", 10, "bold"),
+            ).pack(side="left")
+
+            if est_actual:
+                etq_est = "Asistencia (A)" if est_actual == "Presente" else est_actual
+                tk.Label(
+                    info_izq,
+                    text=etq_est,
+                    bg=self.LAVENDER,
+                    fg=self.TEXT_SOFT,
+                    font=("Segoe UI", 8, "bold"),
+                    padx=8,
+                    pady=2,
+                ).pack(side="left", padx=(10, 0))
+
+            panel_btns = tk.Frame(fila, bg=fila_bg)
+            panel_btns.pack(side="right")
+
+            for letra, nombre_est, color_activo, fg_activo in botones_def:
+                seleccionado = est_actual == nombre_est
+                bg_btn = color_activo if seleccionado else (self.DARK if self.modo_oscuro else "#E2E8F0")
+                fg_btn = fg_activo if seleccionado else (self.TEXT_NAV if self.modo_oscuro else "#0F172A")
+                btn = tk.Button(
+                    panel_btns,
+                    text=letra,
+                    command=lambda aid=int(al_id), nom=nom_al, gpo=gpo_al, cod=letra: self._marcar_asistencia_rapida(aid, nom, gpo, cod),
+                    bg=bg_btn,
+                    fg=fg_btn,
+                    activebackground=color_activo,
+                    activeforeground=fg_activo,
+                    font=("Segoe UI", 9, "bold"),
+                    width=3,
+                    pady=4,
+                    bd=0,
+                    cursor="hand2",
+                    relief="flat",
+                    highlightthickness=2 if seleccionado else 0,
+                    highlightbackground="#FFFFFF" if seleccionado else bg_btn,
+                )
+                btn.pack(side="left", padx=3)
+
+        sec_hist = self.seccion(self.contenido, "Historial reciente de asistencia")
+        sec_hist.pack(fill="both", padx=18, pady=6)
+        rows = []
+        db_h = None
+        cur_h = None
+        try:
+            db_h = self.conectar(incluir_bd=True)
+            cur_h = db_h.cursor()
+            placeholders = ",".join(["%s"] * len(self.grupos)) if self.grupos else "'__NONE__'"
+            cur_h.execute(
                 f"""
                 SELECT a.fecha, al.nombre, al.grupo, a.estado
                 FROM asistencias a JOIN alumnos al ON al.id = a.alumno_id
@@ -3983,18 +4483,28 @@ class PanelDocente:
                 """,
                 tuple(self.grupos),
             )
-            rows = cur.fetchall()
+            rows = cur_h.fetchall()
         except MySQLError as e:
             messagebox.showerror("Error MySQL", str(e))
         finally:
-            cerrar_conexion(db, cur)
+            cerrar_conexion(db_h, cur_h)
         self.crear_tabla(sec_hist.body, ("Fecha", "Alumno", "Grupo", "Estado"), rows, {"Alumno": 180}, 6)
 
     def carga_masiva_asistencia(self):
         alumnos = self.obtener_alumnos_docente()
         por_id = {str(a[0]): a[0] for a in alumnos}
         por_nombre = {a[1].strip().lower(): a[0] for a in alumnos}
-        estados_validos = {"presente": "Presente", "retardo": "Retardo", "falta": "Falta"}
+        estados_validos = {
+            "a": "Presente",
+            "presente": "Presente",
+            "asistencia": "Presente",
+            "r": "Retardo",
+            "retardo": "Retardo",
+            "f": "Falta",
+            "falta": "Falta",
+            "j": "Justificante",
+            "justificante": "Justificante",
+        }
 
         def procesar(filas):
             guardados = 0
@@ -4016,7 +4526,7 @@ class PanelDocente:
                         continue
                     estado = estados_validos.get(fila[1].strip().lower())
                     if not estado:
-                        errores.append(f"Fila {idx}: estado inválido '{fila[1]}' (usa Presente, Retardo o Falta).")
+                        errores.append(f"Fila {idx}: estado inválido '{fila[1]}' (usa A, F, R, J o Presente, Falta, Retardo).")
                         continue
                     fecha_reg = fila[2].strip() if len(fila) >= 3 and fila[2].strip() else date.today().isoformat()
                     try:
@@ -4034,14 +4544,7 @@ class PanelDocente:
                         "INSERT INTO asistencias (alumno_id, fecha, estado) VALUES (%s, %s, %s)",
                         (alumno_id, fecha_reg, estado),
                     )
-                    if estado == "Retardo":
-                        cur.execute("UPDATE alumnos SET retardos = retardos + 1 WHERE id=%s", (alumno_id,))
-                        cur.execute("SELECT retardos FROM alumnos WHERE id=%s", (alumno_id,))
-                        r = cur.fetchone()[0]
-                        if r % UMBRAL_FALTAS == 0:
-                            cur.execute("UPDATE alumnos SET faltas = faltas + 1 WHERE id=%s", (alumno_id,))
-                    elif estado == "Falta":
-                        cur.execute("UPDATE alumnos SET faltas = faltas + 1 WHERE id=%s", (alumno_id,))
+                    self._aplicar_delta_contador_alumno(cur, alumno_id, estado, 1)
                     guardados += 1
                 db.commit()
             except MySQLError as e:
@@ -4057,11 +4560,11 @@ class PanelDocente:
             self.mostrar("Asistencia")
             return True
 
-        ejemplo = [[a[1], "Presente", date.today().isoformat()] for a in alumnos[:2]] or [["Bruno Navarro León", "Presente", date.today().isoformat()]]
+        ejemplo = [[a[1], "A", date.today().isoformat()] for a in alumnos[:2]] or [["Bruno Navarro León", "A", date.today().isoformat()]]
         abrir_modal_carga_masiva(
             self,
             "Carga masiva de asistencia",
-            "Registra asistencia de varios alumnos de tu grupo a la vez (puedes usar ID o nombre completo).",
+            "Registra asistencia de varios alumnos de tu grupo (usa A, F, R, J o nombre completo).",
             ["alumno_o_id", "estado", "fecha"],
             ejemplo,
             procesar,
@@ -4341,7 +4844,7 @@ class PanelDocente:
         max_val = max(total, 1)
         categorias = [
             ("Regulares / Normales", regulares, self.GOLD),
-            ("Con Retardos", con_retardos, self.TEAL),
+            ("Con Retardos", con_retardos, "#EAB308"),
             ("Con Faltas (Alerta)", con_faltas, self.RED),
         ]
 
