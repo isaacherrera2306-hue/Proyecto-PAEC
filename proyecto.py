@@ -3,6 +3,7 @@ import tkinter as tk
 from tkinter import ttk, messagebox, filedialog, colorchooser
 import mysql.connector
 from mysql.connector import Error as MySQLError, IntegrityError
+from mysql.connector.conversion import MySQLConverter
 import os
 import sys
 import csv
@@ -13,6 +14,8 @@ import shutil
 from datetime import date, datetime, timedelta
 import calendar
 import unicodedata
+import threading
+import re
 from time import monotonic as _monotonic
 
 try:
@@ -27,11 +30,62 @@ except Exception:
 # Base de datos principal en MySQL (INT y VARCHAR + JSON)
 # ==========================================================
 
+# ----------------------------------------------------------
+# Conexión a MySQL (red local)
+# Prioridad: variables de entorno > config_bd.json (junto al programa) > valores por defecto.
+# En el equipo SERVIDOR usa host "localhost"; en los demás equipos escribe la IP del servidor
+# (botón "⚙ Servidor" en la pantalla de inicio de sesión).
+# ----------------------------------------------------------
+_DIR_APP = os.path.dirname(os.path.abspath(__file__)) if "__file__" in globals() else os.getcwd()
+ARCHIVO_CONFIG_BD = os.path.join(_DIR_APP, "config_bd.json")
+
+
+def _leer_config_bd_archivo():
+    try:
+        with open(ARCHIVO_CONFIG_BD, "r", encoding="utf-8") as f:
+            datos = json.load(f)
+        return datos if isinstance(datos, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+
+def _puerto_valido(valor, defecto=3306):
+    try:
+        puerto = int(valor)
+        return puerto if 1 <= puerto <= 65535 else defecto
+    except (TypeError, ValueError):
+        return defecto
+
+
+class _ConvertidorFechaTexto(MySQLConverter):
+    """Entrega las columnas DATE como texto 'AAAA-MM-DD'.
+
+    La base ahora guarda las fechas como DATE (validación y consultas por rango),
+    pero el resto del programa trabaja con fechas en texto ISO. Con este conversor
+    todo sigue funcionando igual sin tocar cada pantalla.
+    """
+
+    def _DATE_to_python(self, value, dsc=None):
+        if value is None:
+            return None
+        if isinstance(value, (bytes, bytearray)):
+            value = bytes(value).decode("ascii", "ignore")
+        value = str(value)
+        return None if value.startswith("0000") else value
+
+    _NEWDATE_to_python = _DATE_to_python
+
+
+_cfg_archivo = _leer_config_bd_archivo()
 MYSQL_CONFIG = {
-    "host": os.environ.get("MYSQL_HOST", "localhost"),
-    "user": os.environ.get("MYSQL_USER", "root"),
-    "password": os.environ.get("MYSQL_PASSWORD", ""),
+    "host": os.environ.get("MYSQL_HOST") or _cfg_archivo.get("host") or "localhost",
+    "port": _puerto_valido(os.environ.get("MYSQL_PORT") or _cfg_archivo.get("port")),
+    "user": os.environ.get("MYSQL_USER") or _cfg_archivo.get("user") or "root",
+    "password": os.environ.get("MYSQL_PASSWORD", _cfg_archivo.get("password", "")),
     "database": os.environ.get("MYSQL_DATABASE", "primaria_nezahualcoyotl_db"),
+    "connection_timeout": 5,
+    "use_pure": True,
+    "converter_class": _ConvertidorFechaTexto,
 }
 
 DB_NOMBRE = "primaria_nezahualcoyotl_db"
@@ -277,10 +331,50 @@ def _ejecutar_script_mysql(cursor, script_sql):
 def conectar_mysql(incluir_bd=True):
     cfg = dict(MYSQL_CONFIG)
     if incluir_bd:
-        cfg["database"] = "primaria_nezahualcoyotl_db"
+        cfg["database"] = DB_NOMBRE
     else:
         cfg.pop("database", None)
     return mysql.connector.connect(**cfg)
+
+
+def guardar_config_bd(host, puerto, usuario, password):
+    """Guarda la conexión en config_bd.json y la aplica de inmediato en este equipo."""
+    datos = {"host": host.strip() or "localhost", "port": _puerto_valido(puerto), "user": usuario.strip() or "root", "password": password}
+    with open(ARCHIVO_CONFIG_BD, "w", encoding="utf-8") as f:
+        json.dump(datos, f, ensure_ascii=False, indent=2)
+    MYSQL_CONFIG.update({"host": datos["host"], "port": datos["port"], "user": datos["user"], "password": datos["password"]})
+
+
+def probar_conexion_mysql(host=None, puerto=None, usuario=None, password=None, timeout=3):
+    """Devuelve (ok, mensaje). Sin argumentos usa la configuración actual."""
+    cfg = dict(MYSQL_CONFIG)
+    cfg.pop("database", None)
+    if host is not None:
+        cfg.update({"host": host.strip() or "localhost", "port": _puerto_valido(puerto), "user": (usuario or "root").strip(), "password": password or ""})
+    cfg["connection_timeout"] = timeout
+    conn = None
+    try:
+        conn = mysql.connector.connect(**cfg)
+        return True, f"Conectado a {cfg['host']}:{cfg['port']}"
+    except MySQLError as e:
+        return False, str(e)
+    finally:
+        cerrar_conexion(conn)
+
+
+def obtener_ip_local():
+    """IP de este equipo en la red local (sirve para configurar los demás dispositivos)."""
+    import socket
+    sock = None
+    try:
+        sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        sock.connect(("10.255.255.255", 1))  # no envía datos
+        return sock.getsockname()[0]
+    except OSError:
+        return "127.0.0.1"
+    finally:
+        if sock is not None:
+            sock.close()
 
 
 def cerrar_conexion(db, cur=None):
@@ -304,6 +398,314 @@ def sincronizar_conteo_grupos(cursor):
         real_count = int(cursor.fetchone()[0] or 0)
         if real_count > 0 or not meta_actual:
             cursor.execute("UPDATE grupos SET alumnos=%s WHERE id=%s", (real_count, grp_id))
+
+
+# ----------------------------------------------------------
+# Registro de errores y avisos internos (registro_errores.log junto al programa)
+# ----------------------------------------------------------
+ARCHIVO_LOG_ERRORES = os.path.join(BASE_DIR, "registro_errores.log")
+
+
+def registrar_evento_app(texto, error=None):
+    """Anota un aviso o error en registro_errores.log sin interrumpir al usuario."""
+    try:
+        linea = f"[{datetime.now():%Y-%m-%d %H:%M:%S}] {texto}"
+        if error:
+            linea += f" · {error}"
+        with open(ARCHIVO_LOG_ERRORES, "a", encoding="utf-8") as f:
+            f.write(linea + "\n")
+    except OSError:
+        pass
+
+
+def _texto(valor):
+    """Algunas versiones de MySQL/connector devuelven bytes en information_schema."""
+    if isinstance(valor, (bytes, bytearray)):
+        return bytes(valor).decode("utf-8", "replace")
+    return "" if valor is None else str(valor)
+
+
+# ----------------------------------------------------------
+# Migraciones de datos (se ejecutan solas al abrir el programa)
+# ----------------------------------------------------------
+def migrar_justificantes_a_alumno_id(cur):
+    """Vincula justificantes.alumno_id con alumnos.id (antes solo se guardaba el nombre)."""
+    try:
+        cur.execute(
+            "UPDATE justificantes j JOIN alumnos a ON a.nombre = j.alumno AND a.grupo = j.grupo "
+            "SET j.alumno_id = a.id WHERE j.alumno_id IS NULL"
+        )
+        cur.execute(
+            "UPDATE justificantes j "
+            "JOIN (SELECT MIN(id) AS id, nombre FROM alumnos GROUP BY nombre HAVING COUNT(*) = 1) a "
+            "ON a.nombre = j.alumno SET j.alumno_id = a.id WHERE j.alumno_id IS NULL"
+        )
+        cur.execute(
+            "SELECT COUNT(*) FROM information_schema.TABLE_CONSTRAINTS "
+            "WHERE CONSTRAINT_SCHEMA=%s AND TABLE_NAME='justificantes' AND CONSTRAINT_NAME='fk_justificante_alumno'",
+            (DB_NOMBRE,),
+        )
+        if not int(cur.fetchone()[0] or 0):
+            cur.execute(
+                "ALTER TABLE justificantes ADD CONSTRAINT fk_justificante_alumno "
+                "FOREIGN KEY (alumno_id) REFERENCES alumnos(id) ON DELETE SET NULL"
+            )
+    except MySQLError as e:
+        registrar_evento_app("Migración justificantes → alumno_id falló", e)
+
+
+COLUMNAS_FECHA_A_DATE = [
+    ("asistencias", "fecha"),
+    ("justificantes", "fecha"),
+    ("seguimientos", "fecha"),
+    ("incidencias", "fecha"),
+    ("eventos", "fecha"),
+    ("comunicados", "fecha"),
+    ("bitacora", "fecha"),
+    ("mensajes_docente", "fecha"),
+]
+
+
+def migrar_fechas_a_date(cur):
+    """Convierte las columnas de fecha de VARCHAR a DATE.
+
+    Es segura: si alguna columna tiene fechas inválidas no se toca (queda anotado en
+    registro_errores.log).
+    """
+    pendientes = []
+    try:
+        for tabla, col in COLUMNAS_FECHA_A_DATE:
+            cur.execute(
+                "SELECT DATA_TYPE FROM information_schema.COLUMNS "
+                "WHERE TABLE_SCHEMA=%s AND TABLE_NAME=%s AND COLUMN_NAME=%s",
+                (DB_NOMBRE, tabla, col),
+            )
+            fila = cur.fetchone()
+            if not fila or _texto(fila[0]).lower() == "date":
+                continue
+            cur.execute(
+                "SELECT COUNT(*) FROM `" + tabla + "` WHERE `" + col + "` IS NOT NULL AND ("
+                "`" + col + "` NOT REGEXP '^[0-9]{4}-[0-9]{2}-[0-9]{2}$' "
+                "OR CAST(`" + col + "` AS DATE) IS NULL)"
+            )
+            malas = int(cur.fetchone()[0] or 0)
+            if malas:
+                registrar_evento_app(
+                    f"Conversión a DATE omitida en {tabla}.{col}: hay {malas} fecha(s) inválida(s). "
+                    "Corrígelas (formato AAAA-MM-DD) y vuelve a abrir el programa."
+                )
+                continue
+            pendientes.append((tabla, col))
+
+        if not pendientes:
+            return
+        for tabla, col in pendientes:
+            cur.execute("ALTER TABLE `" + tabla + "` MODIFY COLUMN `" + col + "` DATE NOT NULL")
+            registrar_evento_app(f"Columna {tabla}.{col} convertida a DATE")
+    except (MySQLError, OSError) as e:
+        registrar_evento_app("Conversión de fechas a DATE falló (no se modificó nada más)", e)
+
+
+# ----------------------------------------------------------
+# Cierre de ciclo escolar
+# ----------------------------------------------------------
+GRADO_MAXIMO = 6
+
+
+def _parsear_grupo(nombre):
+    """'5° A' -> (5, 'A'). Si el nombre no tiene el formato 'N° X' devuelve (None, '')."""
+    m = re.match(r"^\s*(\d+)\s*°\s*(.*?)\s*$", str(nombre or ""))
+    if not m:
+        return None, ""
+    return int(m.group(1)), m.group(2)
+
+
+def ciclo_escolar_por_defecto(ref=None):
+    ref = ref or date.today()
+    inicio = ref.year if ref.month >= 8 else ref.year - 1
+    return f"{inicio}-{inicio + 1}"
+
+
+def siguiente_ciclo(nombre):
+    m = re.match(r"^\s*(\d{4})\s*-\s*(\d{4})\s*$", str(nombre or ""))
+    fin = int(m.group(2)) if m else int(ciclo_escolar_por_defecto().split("-")[1])
+    return f"{fin}-{fin + 1}"
+
+
+def ciclo_valido(texto):
+    m = re.match(r"^(\d{4})-(\d{4})$", str(texto or "").strip())
+    return bool(m) and int(m.group(2)) == int(m.group(1)) + 1
+
+
+def obtener_ciclo_actual(cur):
+    try:
+        cur.execute("SELECT valor FROM config_sistema WHERE clave='ciclo_actual'")
+        fila = cur.fetchone()
+        if fila and _texto(fila[0]).strip():
+            return _texto(fila[0]).strip()
+    except MySQLError:
+        pass
+    return ciclo_escolar_por_defecto()
+
+
+def vista_previa_cierre_ciclo(cur):
+    """Calcula qué pasaría al cerrar el ciclo, sin modificar nada."""
+    cur.execute("SELECT grupo, COUNT(*) FROM alumnos GROUP BY grupo")
+    por_grupo = [(_texto(g), int(n)) for g, n in cur.fetchall()]
+    cur.execute("SELECT grupo FROM grupos")
+    existentes = {_texto(r[0]).strip().lower() for r in cur.fetchall()}
+
+    promover, egresan, sin_destino, sin_grado = [], [], [], []
+    for grupo, n in por_grupo:
+        grado, resto = _parsear_grupo(grupo)
+        if grado is None:
+            sin_grado.append((grupo, n))
+        elif grado >= GRADO_MAXIMO:
+            egresan.append((grupo, n))
+        else:
+            destino = f"{grado + 1}° {resto}".strip()
+            if destino.lower() in existentes:
+                promover.append((grado, grupo, destino, n))
+            else:
+                sin_destino.append((grupo, destino, n))
+    promover.sort(key=lambda t: t[0], reverse=True)  # del grado más alto al más bajo
+
+    conteos = {}
+    for clave, tabla in (
+        ("asistencias", "asistencias"),
+        ("incidencias", "incidencias"),
+        ("seguimientos", "seguimientos"),
+        ("justificantes", "justificantes"),
+        ("alertas", "alertas_asistencia"),
+    ):
+        cur.execute("SELECT COUNT(*) FROM `" + tabla + "`")
+        conteos[clave] = int(cur.fetchone()[0] or 0)
+
+    return {
+        "total_alumnos": sum(n for _g, n in por_grupo),
+        "promover": promover,
+        "egresan": egresan,
+        "sin_destino": sin_destino,
+        "sin_grado": sin_grado,
+        "conteos": conteos,
+    }
+
+
+def ejecutar_cierre_ciclo(nuevo_ciclo, promover=True):
+    """Cierra el ciclo actual. Todo ocurre en una sola transacción: si algo falla no cambia nada.
+
+    1. Archiva alumnos, asistencias, incidencias, seguimientos y justificantes en historial_*.
+    2. Limpia esas tablas y reinicia retardos/faltas.
+    3. Opcional: egresa 6° y sube de grado a los demás alumnos.
+    """
+    db = None
+    cur = None
+    try:
+        db = conectar_mysql(incluir_bd=True)
+        cur = db.cursor()
+        ciclo_cerrado = obtener_ciclo_actual(cur)
+        plan = vista_previa_cierre_ciclo(cur)
+        if promover and plan["sin_destino"]:
+            faltan = ", ".join(sorted({d for _g, d, _n in plan["sin_destino"]}))
+            raise ValueError(f"Faltan los grupos destino: {faltan}. Créalos o cierra el ciclo sin promover.")
+
+        cur.execute("INSERT INTO ciclos_escolares (nombre) VALUES (%s)", (ciclo_cerrado,))
+        ciclo_id = cur.lastrowid
+
+        archivados = {}
+        cur.execute(
+            "INSERT INTO historial_alumnos (ciclo_id, nombre, grupo, tutor, telefono, retardos, faltas) "
+            "SELECT %s, nombre, grupo, tutor, telefono, retardos, faltas FROM alumnos",
+            (ciclo_id,),
+        )
+        archivados["alumnos"] = cur.rowcount
+        cur.execute(
+            "INSERT INTO historial_asistencias (ciclo_id, alumno, grupo, fecha, estado) "
+            "SELECT %s, al.nombre, al.grupo, a.fecha, a.estado FROM asistencias a JOIN alumnos al ON al.id = a.alumno_id",
+            (ciclo_id,),
+        )
+        archivados["asistencias"] = cur.rowcount
+        cur.execute(
+            "INSERT INTO historial_incidencias (ciclo_id, alumno, grupo, fecha, tipo, descripcion, estado) "
+            "SELECT %s, al.nombre, al.grupo, i.fecha, i.tipo, i.descripcion, i.estado "
+            "FROM incidencias i JOIN alumnos al ON al.id = i.alumno_id",
+            (ciclo_id,),
+        )
+        archivados["incidencias"] = cur.rowcount
+        cur.execute(
+            "INSERT INTO historial_seguimientos (ciclo_id, alumno, grupo, fecha, nota) "
+            "SELECT %s, al.nombre, al.grupo, s.fecha, s.nota FROM seguimientos s JOIN alumnos al ON al.id = s.alumno_id",
+            (ciclo_id,),
+        )
+        archivados["seguimientos"] = cur.rowcount
+        cur.execute(
+            "INSERT INTO historial_justificantes (ciclo_id, alumno, grupo, fecha, motivo, estado, evidencia_nombre) "
+            "SELECT %s, COALESCE(a.nombre, j.alumno), j.grupo, j.fecha, j.motivo, j.estado, j.evidencia_nombre "
+            "FROM justificantes j LEFT JOIN alumnos a ON a.id = j.alumno_id",
+            (ciclo_id,),
+        )
+        archivados["justificantes"] = cur.rowcount
+
+        for tabla in ("asistencias", "incidencias", "seguimientos", "justificantes", "alertas_asistencia"):
+            cur.execute("DELETE FROM `" + tabla + "`")
+        cur.execute("UPDATE alumnos SET retardos = 0, faltas = 0")
+
+        egresados = 0
+        promovidos = 0
+        if promover:
+            grupos_egreso = [g for g, _n in plan["egresan"]]
+            if grupos_egreso:
+                ph = ",".join(["%s"] * len(grupos_egreso))
+                cur.execute(
+                    f"UPDATE historial_alumnos SET egresado = 1 WHERE ciclo_id = %s AND grupo IN ({ph})",
+                    (ciclo_id, *grupos_egreso),
+                )
+                cur.execute(f"DELETE FROM alumnos WHERE grupo IN ({ph})", tuple(grupos_egreso))
+                egresados = cur.rowcount
+            for _grado, origen, destino, _n in plan["promover"]:
+                cur.execute("UPDATE alumnos SET grupo = %s WHERE grupo = %s", (destino, origen))
+                promovidos += cur.rowcount
+
+        cur.execute("UPDATE grupos g SET g.alumnos = (SELECT COUNT(*) FROM alumnos a WHERE a.grupo = g.grupo)")
+        cur.execute("REPLACE INTO config_sistema (clave, valor) VALUES ('ciclo_actual', %s)", (nuevo_ciclo,))
+
+        resumen = {
+            "archivados": archivados,
+            "promovidos": promovidos,
+            "egresados": egresados,
+            "promocion_aplicada": bool(promover),
+        }
+        cur.execute(
+            "UPDATE ciclos_escolares SET resumen = %s WHERE id = %s",
+            (json.dumps(resumen, ensure_ascii=False), ciclo_id),
+        )
+        cur.execute(
+            "INSERT INTO bitacora (fecha, entrada) VALUES (%s, %s)",
+            (
+                date.today().isoformat(),
+                f"Cierre del ciclo escolar {ciclo_cerrado}. Nuevo ciclo: {nuevo_ciclo}. "
+                f"Alumnos promovidos: {promovidos}. Egresados: {egresados}.",
+            ),
+        )
+        db.commit()
+    except BaseException:
+        if db is not None:
+            try:
+                db.rollback()
+            except Exception:
+                pass
+        raise
+    finally:
+        cerrar_conexion(db, cur)
+
+    return {
+        "ciclo_cerrado": ciclo_cerrado,
+        "nuevo_ciclo": nuevo_ciclo,
+        "archivados": archivados,
+        "promovidos": promovidos,
+        "egresados": egresados,
+    }
+
 
 
 def inicializar_base_datos_principal():
@@ -365,7 +767,7 @@ def inicializar_base_datos_principal():
             CREATE TABLE IF NOT EXISTS asistencias (
                 id INT AUTO_INCREMENT PRIMARY KEY,
                 alumno_id INT NOT NULL,
-                fecha VARCHAR(20) NOT NULL,
+                fecha DATE NOT NULL,
                 estado VARCHAR(20) NOT NULL,
                 UNIQUE KEY uq_asistencia_dia (alumno_id, fecha),
                 CONSTRAINT fk_asistencia_alumno
@@ -377,7 +779,7 @@ def inicializar_base_datos_principal():
                 id INT AUTO_INCREMENT PRIMARY KEY,
                 alumno VARCHAR(120) NOT NULL,
                 grupo VARCHAR(30) NOT NULL,
-                fecha VARCHAR(20) NOT NULL,
+                fecha DATE NOT NULL,
                 motivo VARCHAR(255) NOT NULL,
                 evidencia_ruta VARCHAR(400) NOT NULL DEFAULT '',
                 estado VARCHAR(30) NOT NULL DEFAULT 'Pendiente'
@@ -386,7 +788,7 @@ def inicializar_base_datos_principal():
             CREATE TABLE IF NOT EXISTS seguimientos (
                 id INT AUTO_INCREMENT PRIMARY KEY,
                 alumno_id INT NOT NULL,
-                fecha VARCHAR(20) NOT NULL,
+                fecha DATE NOT NULL,
                 nota VARCHAR(500) NOT NULL,
                 CONSTRAINT fk_seguimiento_alumno
                     FOREIGN KEY (alumno_id) REFERENCES alumnos(id)
@@ -396,7 +798,7 @@ def inicializar_base_datos_principal():
             CREATE TABLE IF NOT EXISTS incidencias (
                 id INT AUTO_INCREMENT PRIMARY KEY,
                 alumno_id INT NOT NULL,
-                fecha VARCHAR(20) NOT NULL,
+                fecha DATE NOT NULL,
                 tipo VARCHAR(80) NOT NULL,
                 descripcion VARCHAR(500) NOT NULL,
                 estado VARCHAR(30) NOT NULL DEFAULT 'Pendiente',
@@ -407,28 +809,28 @@ def inicializar_base_datos_principal():
 
             CREATE TABLE IF NOT EXISTS eventos (
                 id INT AUTO_INCREMENT PRIMARY KEY,
-                fecha VARCHAR(20) NOT NULL,
+                fecha DATE NOT NULL,
                 hora VARCHAR(10) NOT NULL DEFAULT '08:00',
                 titulo VARCHAR(160) NOT NULL
             ) ENGINE=InnoDB;
 
             CREATE TABLE IF NOT EXISTS comunicados (
                 id INT AUTO_INCREMENT PRIMARY KEY,
-                fecha VARCHAR(20) NOT NULL,
+                fecha DATE NOT NULL,
                 titulo VARCHAR(160) NOT NULL,
                 mensaje VARCHAR(500) NOT NULL
             ) ENGINE=InnoDB;
 
             CREATE TABLE IF NOT EXISTS bitacora (
                 id INT AUTO_INCREMENT PRIMARY KEY,
-                fecha VARCHAR(20) NOT NULL,
+                fecha DATE NOT NULL,
                 entrada VARCHAR(500) NOT NULL
             ) ENGINE=InnoDB;
 
             CREATE TABLE IF NOT EXISTS mensajes_docente (
                 id INT AUTO_INCREMENT PRIMARY KEY,
                 docente VARCHAR(120) NOT NULL,
-                fecha VARCHAR(20) NOT NULL,
+                fecha DATE NOT NULL,
                 asunto VARCHAR(160) NOT NULL,
                 mensaje VARCHAR(500) NOT NULL
             ) ENGINE=InnoDB;
@@ -439,6 +841,85 @@ def inicializar_base_datos_principal():
                 actualizado_en TIMESTAMP DEFAULT CURRENT_TIMESTAMP
                     ON UPDATE CURRENT_TIMESTAMP
             ) ENGINE=InnoDB;
+
+            CREATE TABLE IF NOT EXISTS config_sistema (
+                clave VARCHAR(50) PRIMARY KEY,
+                valor VARCHAR(255) NOT NULL DEFAULT ''
+            ) ENGINE=InnoDB;
+
+            CREATE TABLE IF NOT EXISTS ciclos_escolares (
+                id INT AUTO_INCREMENT PRIMARY KEY,
+                nombre VARCHAR(20) NOT NULL,
+                cerrado_en TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+                resumen JSON NULL
+            ) ENGINE=InnoDB;
+
+            CREATE TABLE IF NOT EXISTS historial_alumnos (
+                id INT AUTO_INCREMENT PRIMARY KEY,
+                ciclo_id INT NOT NULL,
+                nombre VARCHAR(120) NOT NULL,
+                grupo VARCHAR(30) NOT NULL,
+                tutor VARCHAR(120) NOT NULL DEFAULT '',
+                telefono VARCHAR(30) NOT NULL DEFAULT '',
+                retardos INT NOT NULL DEFAULT 0,
+                faltas INT NOT NULL DEFAULT 0,
+                egresado TINYINT NOT NULL DEFAULT 0,
+                KEY idx_hist_alumnos_ciclo (ciclo_id),
+                CONSTRAINT fk_hist_alumnos_ciclo FOREIGN KEY (ciclo_id)
+                    REFERENCES ciclos_escolares(id) ON DELETE CASCADE
+            ) ENGINE=InnoDB;
+
+            CREATE TABLE IF NOT EXISTS historial_asistencias (
+                id INT AUTO_INCREMENT PRIMARY KEY,
+                ciclo_id INT NOT NULL,
+                alumno VARCHAR(120) NOT NULL,
+                grupo VARCHAR(30) NOT NULL,
+                fecha DATE NOT NULL,
+                estado VARCHAR(20) NOT NULL,
+                KEY idx_hist_asist_ciclo (ciclo_id),
+                CONSTRAINT fk_hist_asist_ciclo FOREIGN KEY (ciclo_id)
+                    REFERENCES ciclos_escolares(id) ON DELETE CASCADE
+            ) ENGINE=InnoDB;
+
+            CREATE TABLE IF NOT EXISTS historial_incidencias (
+                id INT AUTO_INCREMENT PRIMARY KEY,
+                ciclo_id INT NOT NULL,
+                alumno VARCHAR(120) NOT NULL,
+                grupo VARCHAR(30) NOT NULL,
+                fecha DATE NOT NULL,
+                tipo VARCHAR(80) NOT NULL,
+                descripcion VARCHAR(500) NOT NULL,
+                estado VARCHAR(30) NOT NULL,
+                KEY idx_hist_inc_ciclo (ciclo_id),
+                CONSTRAINT fk_hist_inc_ciclo FOREIGN KEY (ciclo_id)
+                    REFERENCES ciclos_escolares(id) ON DELETE CASCADE
+            ) ENGINE=InnoDB;
+
+            CREATE TABLE IF NOT EXISTS historial_seguimientos (
+                id INT AUTO_INCREMENT PRIMARY KEY,
+                ciclo_id INT NOT NULL,
+                alumno VARCHAR(120) NOT NULL,
+                grupo VARCHAR(30) NOT NULL,
+                fecha DATE NOT NULL,
+                nota VARCHAR(500) NOT NULL,
+                KEY idx_hist_seg_ciclo (ciclo_id),
+                CONSTRAINT fk_hist_seg_ciclo FOREIGN KEY (ciclo_id)
+                    REFERENCES ciclos_escolares(id) ON DELETE CASCADE
+            ) ENGINE=InnoDB;
+
+            CREATE TABLE IF NOT EXISTS historial_justificantes (
+                id INT AUTO_INCREMENT PRIMARY KEY,
+                ciclo_id INT NOT NULL,
+                alumno VARCHAR(120) NOT NULL,
+                grupo VARCHAR(30) NOT NULL,
+                fecha DATE NOT NULL,
+                motivo VARCHAR(255) NOT NULL,
+                estado VARCHAR(30) NOT NULL,
+                evidencia_nombre VARCHAR(200) NOT NULL DEFAULT '',
+                KEY idx_hist_just_ciclo (ciclo_id),
+                CONSTRAINT fk_hist_just_ciclo FOREIGN KEY (ciclo_id)
+                    REFERENCES ciclos_escolares(id) ON DELETE CASCADE
+            ) ENGINE=InnoDB;
         """)
 
         for migracion_sql in [
@@ -447,6 +928,9 @@ def inicializar_base_datos_principal():
             "ALTER TABLE alumnos ADD COLUMN telefono VARCHAR(30) NOT NULL DEFAULT ''",
             "ALTER TABLE justificantes ADD COLUMN evidencia_ruta VARCHAR(400) NOT NULL DEFAULT ''",
             "ALTER TABLE justificantes ADD COLUMN visto_docente TINYINT NOT NULL DEFAULT 1",
+            "ALTER TABLE justificantes ADD COLUMN evidencia_blob LONGBLOB NULL",
+            "ALTER TABLE justificantes ADD COLUMN evidencia_nombre VARCHAR(200) NOT NULL DEFAULT ''",
+            "ALTER TABLE justificantes ADD COLUMN alumno_id INT NULL",
             "ALTER TABLE mensajes_docente ADD COLUMN estado VARCHAR(20) NOT NULL DEFAULT 'Enviado'",
             "ALTER TABLE mensajes_docente ADD COLUMN respuesta VARCHAR(500) NOT NULL DEFAULT ''",
             "ALTER TABLE mensajes_docente ADD COLUMN fecha_respuesta VARCHAR(20) NOT NULL DEFAULT ''",
@@ -458,14 +942,26 @@ def inicializar_base_datos_principal():
             "grupo VARCHAR(30) NOT NULL, dia VARCHAR(12) NOT NULL, franja VARCHAR(20) NOT NULL, "
             "materia VARCHAR(100) NOT NULL DEFAULT '', "
             "PRIMARY KEY (grupo, dia, franja)) ENGINE=InnoDB",
+            "CREATE TABLE IF NOT EXISTS alertas_asistencia ("
+            "id INT AUTO_INCREMENT PRIMARY KEY, fecha_hora VARCHAR(20) NOT NULL, "
+            "docente VARCHAR(120) NOT NULL, alumno_id INT NOT NULL, alumno VARCHAR(150) NOT NULL, "
+            "grupo VARCHAR(30) NOT NULL, tipo VARCHAR(20) NOT NULL, "
+            "retardos INT NOT NULL DEFAULT 0, faltas INT NOT NULL DEFAULT 0, "
+            "visto_direccion TINYINT NOT NULL DEFAULT 0) ENGINE=InnoDB",
             "CREATE TABLE IF NOT EXISTS lecturas_docente ("
             "usuario VARCHAR(100) NOT NULL, clave VARCHAR(40) NOT NULL, "
             "ultimo_id INT NOT NULL DEFAULT 0, PRIMARY KEY (usuario, clave)) ENGINE=InnoDB",
+            "CREATE INDEX idx_asistencias_fecha ON asistencias (fecha)",
+            "CREATE INDEX idx_eventos_fecha ON eventos (fecha)",
         ]:
             try:
                 cur.execute(migracion_sql)
             except MySQLError:
-                pass
+                pass  # la columna / índice ya existía
+
+        migrar_justificantes_a_alumno_id(cur)
+        db.commit()
+        migrar_fechas_a_date(cur)
 
         cur.executemany(
             "INSERT IGNORE INTO metricas (nombre, valor) VALUES (%s, %s)",
@@ -545,6 +1041,63 @@ def guardar_evidencia_imagen(ruta_origen, parent_win=None):
     except OSError as e:
         messagebox.showerror("Error al guardar evidencia", f"No se pudo copiar la imagen:\n{e}", parent=parent_win)
         return None
+
+
+def leer_evidencia_imagen(ruta_origen, parent_win=None):
+    """Valida la imagen (PNG/JPG, máx. 2 MB) y devuelve (nombre, bytes) para guardarla en MySQL.
+    Así la evidencia se ve desde cualquier equipo de la red. Devuelve ("", None) si no hay archivo
+    y None si hubo un error (ya se avisó al usuario)."""
+    if not ruta_origen:
+        return "", None
+    ruta_p = Path(ruta_origen)
+    if not ruta_p.exists() or not ruta_p.is_file():
+        messagebox.showwarning("Archivo no encontrado", "Selecciona un archivo de imagen válido.", parent=parent_win)
+        return None
+    if ruta_p.suffix.lower() not in (".png", ".jpg", ".jpeg"):
+        messagebox.showwarning("Formato no permitido", "Solo se admiten imágenes en formato PNG o JPG.", parent=parent_win)
+        return None
+    tamano = ruta_p.stat().st_size
+    if tamano > MAX_EVIDENCIA_BYTES:
+        messagebox.showwarning(
+            "Archivo demasiado pesado",
+            f"La imagen pesa {tamano / (1024 * 1024):.2f} MB y supera el límite máximo permitido de 2 MB.",
+            parent=parent_win,
+        )
+        return None
+    try:
+        with open(ruta_p, "rb") as f:
+            datos = f.read()
+    except OSError as e:
+        messagebox.showerror("Error al leer evidencia", f"No se pudo leer la imagen:\n{e}", parent=parent_win)
+        return None
+    nombre_seguro = f"{datetime.now().strftime('%Y%m%d_%H%M%S')}_{ruta_p.name.replace(' ', '_')}"
+    return nombre_seguro, datos
+
+
+def ruta_evidencia_para_ver(justificante_id, ruta_guardada=""):
+    """Obtiene la imagen de evidencia desde MySQL (a un archivo temporal) para poder mostrarla.
+    Si el justificante es antiguo y solo tiene ruta local, usa esa ruta cuando exista."""
+    import tempfile
+    db = None
+    cur = None
+    try:
+        db = conectar_mysql(incluir_bd=True)
+        cur = db.cursor()
+        cur.execute("SELECT evidencia_blob, evidencia_nombre FROM justificantes WHERE id=%s", (justificante_id,))
+        fila = cur.fetchone()
+        if fila and fila[0]:
+            carpeta = os.path.join(tempfile.gettempdir(), "paec_evidencias")
+            os.makedirs(carpeta, exist_ok=True)
+            nombre = os.path.basename(fila[1] or ruta_guardada or f"evidencia_{justificante_id}.png") or f"evidencia_{justificante_id}.png"
+            destino = os.path.join(carpeta, f"{justificante_id}_{nombre}")
+            with open(destino, "wb") as f:
+                f.write(fila[0])
+            return destino
+    except (MySQLError, OSError):
+        pass
+    finally:
+        cerrar_conexion(db, cur)
+    return ruta_guardada if ruta_guardada and os.path.exists(ruta_guardada) else ""
 
 
 def abrir_visor_evidencia(root, ruta_evidencia):
@@ -877,6 +1430,22 @@ def clave_orden_apellido(nombre_completo):
 def ordenar_alumnos_por_apellido(filas):
     """Ordena filas (id, nombre, grupo, ...) por grupo y luego por apellido."""
     return sorted(filas, key=lambda f: (str(f[2]), clave_orden_apellido(f[1])))
+
+
+def azul_claro_menu(color_base, nivel="acento"):
+    """Tono claro con el mismo matiz del fondo del menú lateral (azul clarito en el tema azul)
+    para que los textos secundarios se lean mejor sobre el fondo oscuro."""
+    import colorsys
+    try:
+        r, g, b = (int(color_base[i:i + 2], 16) / 255 for i in (1, 3, 5))
+    except (TypeError, ValueError):
+        return "#BFDBFE"
+    h, _l, sat = colorsys.rgb_to_hls(r, g, b)
+    if nivel == "acento":
+        rr, gg, bb = colorsys.hls_to_rgb(h, 0.80, max(sat, 0.65))
+    else:
+        rr, gg, bb = colorsys.hls_to_rgb(h, 0.88, max(min(sat, 0.8), 0.55))
+    return "#{:02X}{:02X}{:02X}".format(int(rr * 255), int(gg * 255), int(bb * 255))
 
 
 def paleta_base_para(colores_personalizados, modo_oscuro=False):
@@ -1445,7 +2014,7 @@ class PanelDireccion:
             highlightthickness=0,
         )
 
-    def formulario_modal(self, titulo, campos):
+    def formulario_modal(self, titulo, campos, permitir_vacios=False):
         ventana = tk.Toplevel(self.root)
         ventana.title(titulo)
         ventana.configure(bg=self.BG)
@@ -1509,7 +2078,7 @@ class PanelDireccion:
 
         def guardar(event=None):
             valores = {nombre: control.get().strip() for nombre, control in controles.items()}
-            if any(not valor for valor in valores.values()):
+            if not permitir_vacios and any(not valor for valor in valores.values()):
                 messagebox.showwarning("Incompletos", "Completa todos los campos.", parent=ventana)
                 return
             resultado["valores"] = valores
@@ -1585,7 +2154,7 @@ class PanelDireccion:
             izq_body,
             text="SISTEMA DE GESTIÓN ESCOLAR",
             bg=self.NAVY,
-            fg=self.TEAL,
+            fg=azul_claro_menu(self.NAVY, "acento"),
             font=("Segoe UI", 9, "bold"),
         ).pack(anchor="w")
 
@@ -1604,7 +2173,7 @@ class PanelDireccion:
             izq_body,
             text="Control de asistencia diaria, seguimiento de grupos, incidencias, justificantes y reportes institucionales.",
             bg=self.NAVY,
-            fg=self.MUTED,
+            fg=azul_claro_menu(self.NAVY, "suave"),
             font=("Segoe UI", 10),
             wraplength=310,
             justify="left",
@@ -1633,86 +2202,57 @@ class PanelDireccion:
             izq_body,
             text=f"Fecha del sistema: {date.today().strftime('%d/%m/%Y')}",
             bg=self.NAVY,
-            fg=self.MUTED,
+            fg=azul_claro_menu(self.NAVY, "suave"),
             font=("Segoe UI", 9, "bold"),
         ).pack(anchor="w")
 
-        panel_der = tk.Frame(root_grid, bg=self.WHITE)
+        panel_der = tk.Frame(root_grid, bg=self.BG)
         panel_der.grid(row=0, column=1, sticky="nsew")
 
-        top_der = tk.Frame(panel_der, bg=self.WHITE, padx=28, pady=18)
+        top_der = tk.Frame(panel_der, bg=self.BG, padx=24, pady=16)
         top_der.pack(fill="x")
-        btn_tema_txt = "Modo Oscuro" if not self.modo_oscuro else "Modo Claro"
-        self.boton(top_der, btn_tema_txt, self.cambiar_tema_login, self.BG, texto_legible_sobre(self.BG), True).pack(side="right")
+        btn_tema_txt = "☾ Modo oscuro" if not self.modo_oscuro else "☀ Modo claro"
+        self.boton(top_der, btn_tema_txt, self.cambiar_tema_login, self.WHITE, texto_legible_sobre(self.WHITE), True).pack(side="right")
+        self.boton(top_der, "⚙ Servidor", self.abrir_config_servidor, self.WHITE, texto_legible_sobre(self.WHITE), True).pack(side="right", padx=(0, 8))
+        lbl_estado_srv = tk.Label(top_der, text="● Comprobando servidor…", bg=self.BG, fg=self.MUTED, font=("Segoe UI", 9, "bold"))
+        lbl_estado_srv.pack(side="left")
 
-        form_box = tk.Frame(panel_der, bg=self.WHITE)
-        form_box.place(relx=0.5, rely=0.5, anchor="center", width=420)
+        card = tk.Frame(panel_der, bg=self.WHITE, highlightthickness=1, highlightbackground=self.BORDER)
+        card.place(relx=0.5, rely=0.5, anchor="center", width=450)
+        tk.Frame(card, bg=self.PURPLE, height=5).pack(fill="x")
+        form_box = tk.Frame(card, bg=self.WHITE, padx=38, pady=32)
+        form_box.pack(fill="x")
 
+        tk.Label(form_box, text="Bienvenido", bg=self.WHITE, fg=der_fg, font=("Segoe UI", 24, "bold")).pack(anchor="w")
         tk.Label(
             form_box,
-            text="Iniciar sesión",
-            bg=self.WHITE,
-            fg=der_fg,
-            font=("Segoe UI", 22, "bold"),
-        ).pack(anchor="w")
-
-        tk.Label(
-            form_box,
-            text="Ingresa tus credenciales asignadas para acceder al panel.",
-            bg=self.WHITE,
-            fg=self.MUTED,
-            font=("Segoe UI", 10),
+            text="Inicia sesión con las credenciales que te asignó la Dirección.",
+            bg=self.WHITE, fg=self.MUTED, font=("Segoe UI", 10), wraplength=370, justify="left",
         ).pack(anchor="w", pady=(4, 24))
 
-        tk.Label(
-            form_box,
-            text="Usuario",
-            bg=self.WHITE,
-            fg=der_fg,
-            font=("Segoe UI", 9, "bold"),
-        ).pack(anchor="w", pady=(0, 5))
+        def campo_con_icono(parent, icono, oculto=False):
+            marco = tk.Frame(parent, bg=login_input_bg, highlightthickness=1, highlightbackground=self.BORDER)
+            tk.Label(marco, text=icono, bg=login_input_bg, fg=self.MUTED, font=("Segoe UI", 11), padx=10).pack(side="left")
+            entrada = tk.Entry(
+                marco, show="•" if oculto else "", font=("Segoe UI", 11),
+                bg=login_input_bg, fg=login_fg, insertbackground=login_fg,
+                relief="flat", bd=0, highlightthickness=0,
+            )
+            entrada.pack(side="left", fill="x", expand=True, ipady=10)
+            entrada.bind("<FocusIn>", lambda e: marco.configure(highlightbackground=self.PURPLE, highlightthickness=2))
+            entrada.bind("<FocusOut>", lambda e: marco.configure(highlightbackground=self.BORDER, highlightthickness=1))
+            return marco, entrada
 
-        usuario = tk.Entry(
-            form_box,
-            font=("Segoe UI", 10),
-            bg=login_input_bg,
-            fg=login_fg,
-            insertbackground=login_fg,
-            relief="flat",
-            highlightthickness=1,
-            highlightbackground=self.BORDER,
-            highlightcolor=self.PURPLE,
-            bd=0,
-        )
-        usuario.pack(fill="x", ipady=10, pady=(0, 16))
+        tk.Label(form_box, text="USUARIO", bg=self.WHITE, fg=self.MUTED, font=("Segoe UI", 8, "bold")).pack(anchor="w", pady=(0, 5))
+        marco_usuario, usuario = campo_con_icono(form_box, "👤")
+        marco_usuario.pack(fill="x", pady=(0, 16))
         ultimo_usuario = cargar_ultimo_usuario()
         if ultimo_usuario:
             usuario.insert(0, ultimo_usuario)
 
-        fila_clave_lbl = tk.Frame(form_box, bg=self.WHITE)
-        fila_clave_lbl.pack(fill="x", pady=(0, 5))
-
-        tk.Label(
-            fila_clave_lbl,
-            text="Contraseña",
-            bg=self.WHITE,
-            fg=der_fg,
-            font=("Segoe UI", 9, "bold"),
-        ).pack(side="left")
-
-        clave = tk.Entry(
-            form_box,
-            show="•",
-            font=("Segoe UI", 10),
-            bg=login_input_bg,
-            fg=login_fg,
-            insertbackground=login_fg,
-            relief="flat",
-            highlightthickness=1,
-            highlightbackground=self.BORDER,
-            highlightcolor=self.PURPLE,
-            bd=0,
-        )
+        tk.Label(form_box, text="CONTRASEÑA", bg=self.WHITE, fg=self.MUTED, font=("Segoe UI", 8, "bold")).pack(anchor="w", pady=(0, 5))
+        marco_clave, clave = campo_con_icono(form_box, "🔒", oculto=True)
+        marco_clave.pack(fill="x", pady=(0, 6))
 
         def alternar_contrasena():
             if clave.cget("show"):
@@ -1723,42 +2263,24 @@ class PanelDireccion:
                 btn_mostrar.configure(text="Mostrar")
 
         btn_mostrar = tk.Button(
-            fila_clave_lbl,
-            text="Mostrar",
-            command=alternar_contrasena,
-            bg=self.WHITE,
-            fg=self.PURPLE if _color_claro_o_oscuro(self.WHITE) == "oscuro" else self.TEAL,
-            activebackground=self.LAVENDER,
-            activeforeground=der_fg,
-            font=("Segoe UI", 8, "bold"),
-            bd=0,
-            cursor="hand2",
-            relief="flat",
+            marco_clave, text="Mostrar", command=alternar_contrasena,
+            bg=login_input_bg, fg=self.PURPLE if _color_claro_o_oscuro(self.WHITE) == "oscuro" else self.TEAL,
+            activebackground=login_input_bg, activeforeground=der_fg,
+            font=("Segoe UI", 8, "bold"), bd=0, cursor="hand2", relief="flat", padx=10,
         )
         btn_mostrar.pack(side="right")
 
-        clave.pack(fill="x", ipady=10, pady=(0, 6))
-
         var_recordar = tk.BooleanVar(value=bool(ultimo_usuario))
         tk.Checkbutton(
-            form_box,
-            text="Recordar mi usuario en este equipo",
-            variable=var_recordar,
-            bg=self.WHITE,
-            fg=der_fg,
-            activebackground=self.WHITE,
-            activeforeground=der_fg,
-            selectcolor=login_input_bg,
-            font=("Segoe UI", 9),
-            bd=0,
-            highlightthickness=0,
-            cursor="hand2",
-        ).pack(anchor="w", pady=(4, 2))
+            form_box, text="Recordar mi usuario en este equipo", variable=var_recordar,
+            bg=self.WHITE, fg=der_fg, activebackground=self.WHITE, activeforeground=der_fg,
+            selectcolor=login_input_bg, font=("Segoe UI", 9), bd=0, highlightthickness=0, cursor="hand2",
+        ).pack(anchor="w", pady=(6, 2))
 
         lbl_caps = tk.Label(form_box, text="", bg=self.WHITE, fg="#EAB308" if self.modo_oscuro else "#A16207", font=("Segoe UI", 9, "bold"))
         lbl_caps.pack(anchor="w")
-        lbl_error = tk.Label(form_box, text="", bg=self.WHITE, fg=self.RED, font=("Segoe UI", 9, "bold"), wraplength=400, justify="left")
-        lbl_error.pack(anchor="w", pady=(2, 14))
+        lbl_error = tk.Label(form_box, text="", bg=self.WHITE, fg=self.RED, font=("Segoe UI", 9, "bold"), wraplength=370, justify="left")
+        lbl_error.pack(anchor="w", pady=(2, 12))
 
         def revisar_mayusculas(event=None):
             try:
@@ -1778,7 +2300,7 @@ class PanelDireccion:
             self._login_bloqueo_hasta = 0.0
 
         def mostrar_error(mensaje, foco=None):
-            lbl_error.configure(text=mensaje)
+            lbl_error.configure(text="⚠ " + mensaje)
             btn_ingresar.configure(text="Ingresar al sistema", state="normal")
             if foco is not None:
                 foco.focus_set()
@@ -1850,12 +2372,117 @@ class PanelDireccion:
                     restantes = MAX_INTENTOS - self._login_intentos
                     mostrar_error(f"Usuario o contraseña incorrectos. Intentos restantes: {restantes}.", clave)
 
-        btn_ingresar = self.boton(form_box, "Ingresar al sistema", entrar, self.PURPLE, texto_legible_sobre(self.PURPLE), False)
-        btn_ingresar.pack(fill="x", ipady=4)
+        btn_ingresar = self.boton(form_box, "Ingresar al sistema  →", entrar, self.PURPLE, texto_legible_sobre(self.PURPLE), False)
+        btn_ingresar.configure(font=("Segoe UI", 10, "bold"))
+        btn_ingresar.pack(fill="x", ipady=6)
+
+        tk.Frame(form_box, bg=self.BORDER, height=1).pack(fill="x", pady=(20, 10))
+        tk.Label(
+            form_box,
+            text="¿Olvidaste tu contraseña? Solicítala a la Dirección escolar.",
+            bg=self.WHITE, fg=self.MUTED, font=("Segoe UI", 8),
+        ).pack(anchor="w")
 
         usuario.bind("<Return>", lambda e: clave.focus_set())
         clave.bind("<Return>", entrar)
         (clave if ultimo_usuario else usuario).focus_set()
+
+        # Estado del servidor MySQL (se comprueba en segundo plano para no congelar la pantalla)
+        resultado_srv = {}
+
+        def _comprobar():
+            resultado_srv["r"] = probar_conexion_mysql(timeout=3)
+
+        threading.Thread(target=_comprobar, daemon=True).start()
+
+        def _esperar_resultado():
+            try:
+                if not lbl_estado_srv.winfo_exists():
+                    return
+                if "r" in resultado_srv:
+                    ok, _msg = resultado_srv["r"]
+                    destino = f"{MYSQL_CONFIG['host']}:{MYSQL_CONFIG['port']}"
+                    if ok:
+                        lbl_estado_srv.configure(text=f"● Servidor en línea · {destino}", fg="#16A34A" if not self.modo_oscuro else "#4ADE80")
+                    else:
+                        lbl_estado_srv.configure(text=f"● Sin conexión con el servidor · {destino}", fg=self.RED)
+                    return
+                self.root.after(200, _esperar_resultado)
+            except tk.TclError:
+                pass
+
+        _esperar_resultado()
+
+    def abrir_config_servidor(self):
+        win = tk.Toplevel(self.root)
+        win.title("Servidor de base de datos")
+        win.configure(bg=self.WHITE)
+        win.resizable(False, False)
+        win.transient(self.root)
+        win.grab_set()
+        fg = texto_legible_sobre(self.WHITE)
+
+        tk.Label(win, text="Servidor de base de datos (MySQL)", bg=self.WHITE, fg=fg, font=("Segoe UI", 13, "bold")).pack(anchor="w", padx=20, pady=(18, 2))
+        tk.Label(
+            win,
+            text="Todos los dispositivos deben apuntar al MISMO servidor para compartir la información.\n"
+                 "• En el equipo servidor usa: localhost\n"
+                 "• En los demás equipos escribe la IP del servidor.",
+            bg=self.WHITE, fg=self.MUTED, font=("Segoe UI", 9), justify="left",
+        ).pack(anchor="w", padx=20, pady=(0, 6))
+        tk.Label(win, text=f"IP de este equipo en la red: {obtener_ip_local()}", bg=self.WHITE, fg=self.TEAL if _color_claro_o_oscuro(self.WHITE) == "claro" else self.PURPLE, font=("Segoe UI", 9, "bold")).pack(anchor="w", padx=20, pady=(0, 10))
+
+        cuerpo = tk.Frame(win, bg=self.WHITE)
+        cuerpo.pack(fill="x", padx=20)
+        entradas = {}
+        for etiqueta, clave_cfg, oculto in [
+            ("Servidor (IP o nombre)", "host", False),
+            ("Puerto", "port", False),
+            ("Usuario MySQL", "user", False),
+            ("Contraseña MySQL", "password", True),
+        ]:
+            tk.Label(cuerpo, text=etiqueta, bg=self.WHITE, fg=fg, font=("Segoe UI", 9, "bold")).pack(anchor="w", pady=(6, 3))
+            e = tk.Entry(
+                cuerpo, show="•" if oculto else "", font=("Segoe UI", 10), width=36,
+                bg=self.WHITE, fg=fg, insertbackground=fg, relief="flat",
+                highlightthickness=1, highlightbackground=self.BORDER, highlightcolor=self.PURPLE,
+            )
+            e.insert(0, str(MYSQL_CONFIG.get(clave_cfg, "")))
+            e.pack(fill="x", ipady=5)
+            entradas[clave_cfg] = e
+
+        lbl_res = tk.Label(win, text="", bg=self.WHITE, fg=self.MUTED, font=("Segoe UI", 9, "bold"), wraplength=380, justify="left")
+        lbl_res.pack(anchor="w", padx=20, pady=(10, 0))
+
+        def valores():
+            return (entradas["host"].get(), entradas["port"].get(), entradas["user"].get(), entradas["password"].get())
+
+        def probar():
+            lbl_res.configure(text="Probando conexión…", fg=self.MUTED)
+            win.update_idletasks()
+            ok, msg = probar_conexion_mysql(*valores(), timeout=4)
+            lbl_res.configure(text=("✔ " if ok else "✖ ") + msg, fg=("#16A34A" if ok else self.RED))
+
+        def guardar():
+            try:
+                guardar_config_bd(*valores())
+            except OSError as e:
+                messagebox.showerror("Error", f"No se pudo guardar la configuración:\n{e}", parent=win)
+                return
+            win.destroy()
+            inicializar_base_datos_principal()
+            self.pantalla_login()
+
+        pie = tk.Frame(win, bg=self.WHITE)
+        pie.pack(fill="x", padx=20, pady=16)
+        self.boton(pie, "Cancelar", win.destroy, self.BG, texto_legible_sobre(self.BG), True).pack(side="right", padx=(8, 0))
+        self.boton(pie, "Guardar y aplicar", guardar, self.GOLD, "#FFFFFF", True).pack(side="right", padx=(8, 0))
+        self.boton(pie, "Probar conexión", probar, self.PURPLE, texto_legible_sobre(self.PURPLE), True).pack(side="right")
+
+        win.update_idletasks()
+        x = self.root.winfo_rootx() + (self.root.winfo_width() - win.winfo_width()) // 2
+        y = self.root.winfo_rooty() + (self.root.winfo_height() - win.winfo_height()) // 2
+        win.geometry(f"+{max(0, x)}+{max(0, y)}")
 
     def cambiar_tema_login(self):
         self.modo_oscuro = not self.modo_oscuro
@@ -1931,14 +2558,14 @@ class PanelDireccion:
         else:
             brand = tk.Frame(self.menu, bg=self.NAVY, padx=14, pady=16)
             brand.pack(fill="x")
-            tk.Label(brand, text="PRIMARIA", bg=self.NAVY, fg=self.TEAL, font=("Segoe UI", 8, "bold")).pack(anchor="w")
+            tk.Label(brand, text="PRIMARIA", bg=self.NAVY, fg=azul_claro_menu(self.NAVY, "acento"), font=("Segoe UI", 8, "bold")).pack(anchor="w")
             tk.Label(brand, text="Nezahualcóyotl", bg=self.NAVY, fg=self.TEXT_NAV, font=("Segoe UI", 13, "bold")).pack(anchor="w")
-            tk.Label(brand, text="Rol: Dirección Escolar", bg=self.NAVY, fg=self.MUTED, font=("Segoe UI", 8)).pack(anchor="w", pady=(4, 0))
+            tk.Label(brand, text="Rol: Dirección Escolar", bg=self.NAVY, fg=azul_claro_menu(self.NAVY, "suave"), font=("Segoe UI", 8)).pack(anchor="w", pady=(4, 0))
 
         tk.Frame(self.menu, bg=self.DARK, height=1).pack(fill="x", padx=12, pady=(0, 8))
 
         if not self.compacto:
-            tk.Label(self.menu, text="SECCIONES", bg=self.NAVY, fg=self.MUTED, font=("Segoe UI", 7, "bold")).pack(anchor="w", padx=14, pady=(2, 4))
+            tk.Label(self.menu, text="SECCIONES", bg=self.NAVY, fg=azul_claro_menu(self.NAVY, "acento"), font=("Segoe UI", 7, "bold")).pack(anchor="w", padx=14, pady=(2, 4))
 
         nav = [
             ("⌂", "Inicio"),
@@ -2254,6 +2881,7 @@ class PanelDireccion:
         }
         rutas.get(pagina, self.pagina_inicio)()
         self._refrescar_menu_lateral()
+        self._asegurar_polling_alertas()
 
     def pagina_registro_docentes(self):
         sec_form = self.seccion(self.contenido, "Registrar nuevo docente y asignar contraseña")
@@ -3300,11 +3928,103 @@ class PanelDireccion:
             cuentas["Mensajes de Docentes"] = int(cur.fetchone()[0] or 0)
             cur.execute("SELECT COUNT(*) FROM justificantes WHERE estado='Pendiente'")
             cuentas["Justificantes"] = int(cur.fetchone()[0] or 0)
+            cur.execute("SELECT COUNT(*) FROM alertas_asistencia WHERE visto_direccion=0")
+            cuentas["Módulo de Alertas"] = int(cur.fetchone()[0] or 0)
         except MySQLError:
             pass
         finally:
             cerrar_conexion(db, cur)
         return cuentas
+
+    def _max_id_alertas(self):
+        db = None
+        cur = None
+        try:
+            db = self.conectar(incluir_bd=True)
+            cur = db.cursor()
+            cur.execute("SELECT COALESCE(MAX(id), 0) FROM alertas_asistencia")
+            return int(cur.fetchone()[0] or 0)
+        except MySQLError:
+            return 0
+        finally:
+            cerrar_conexion(db, cur)
+
+    def _asegurar_polling_alertas(self):
+        """Revisa cada 15 s si algún docente generó alertas nuevas (útil con varios equipos en red)."""
+        if getattr(self, "_poll_id", None) is not None:
+            return
+        if getattr(self, "_ultima_alerta_avisada", None) is None:
+            self._ultima_alerta_avisada = self._max_id_alertas()
+        try:
+            self._poll_id = self.root.after(15000, self._poll_alertas)
+        except tk.TclError:
+            self._poll_id = None
+
+    def _poll_alertas(self):
+        self._poll_id = None
+        items = getattr(self, "_items_menu", None) or {}
+        try:
+            panel_activo = any(v[2].winfo_exists() for v in items.values())
+        except tk.TclError:
+            panel_activo = False
+        if not panel_activo:
+            return  # se cerró la sesión: se vuelve a programar al abrir el panel
+        nuevas = []
+        db = None
+        cur = None
+        try:
+            db = self.conectar(incluir_bd=True)
+            cur = db.cursor()
+            cur.execute(
+                "SELECT id, docente, alumno, grupo, tipo, retardos, faltas FROM alertas_asistencia "
+                "WHERE id > %s ORDER BY id",
+                (self._ultima_alerta_avisada,),
+            )
+            nuevas = cur.fetchall()
+        except MySQLError:
+            nuevas = []
+        finally:
+            cerrar_conexion(db, cur)
+        if nuevas:
+            self._ultima_alerta_avisada = max(int(f[0]) for f in nuevas)
+            self._refrescar_menu_lateral()
+            self._mostrar_aviso_alerta(nuevas)
+        self._asegurar_polling_alertas()
+
+    def _mostrar_aviso_alerta(self, filas):
+        try:
+            toast = tk.Toplevel(self.root)
+            toast.overrideredirect(True)
+            toast.attributes("-topmost", True)
+            toast.configure(bg=self.RED, padx=2, pady=2)
+            cuerpo = tk.Frame(toast, bg=self.WHITE, padx=16, pady=12)
+            cuerpo.pack()
+            fg = texto_legible_sobre(self.WHITE)
+            tk.Label(cuerpo, text="⚠ Nueva alerta de asistencia", bg=self.WHITE, fg=self.RED, font=("Segoe UI", 10, "bold")).pack(anchor="w")
+            for _id, docente, alumno, grupo, _tipo, ret, fal in filas[:3]:
+                tk.Label(
+                    cuerpo,
+                    text=f"{alumno} · {grupo}: {fal} falta(s), {ret} retardo(s)\nReportado por {docente}",
+                    bg=self.WHITE, fg=fg, font=("Segoe UI", 9), justify="left",
+                ).pack(anchor="w", pady=(6, 0))
+            if len(filas) > 3:
+                tk.Label(cuerpo, text=f"+ {len(filas) - 3} alerta(s) más", bg=self.WHITE, fg=self.MUTED, font=("Segoe UI", 8)).pack(anchor="w", pady=(4, 0))
+            botones = tk.Frame(cuerpo, bg=self.WHITE)
+            botones.pack(fill="x", pady=(10, 0))
+
+            def ver():
+                toast.destroy()
+                self.mostrar("Módulo de Alertas")
+
+            self.boton(botones, "Ver alertas", ver, self.RED, "#FFFFFF").pack(side="left", padx=(0, 6))
+            self.boton(botones, "Cerrar", toast.destroy, self.BG, texto_legible_sobre(self.BG)).pack(side="left")
+            toast.update_idletasks()
+            x = self.root.winfo_rootx() + self.root.winfo_width() - toast.winfo_width() - 24
+            y = self.root.winfo_rooty() + self.root.winfo_height() - toast.winfo_height() - 48
+            toast.geometry(f"+{max(0, x)}+{max(0, y)}")
+            toast.after(12000, lambda: toast.winfo_exists() and toast.destroy())
+        except tk.TclError:
+            pass
 
     def pagina_mensajes_docentes(self):
         rows = []
@@ -4235,6 +4955,47 @@ class PanelDireccion:
         finally:
             cerrar_conexion(db, cur)
 
+        # Alertas enviadas por los docentes al registrar asistencia (acumulado de faltas/retardos)
+        alertas_doc = []
+        db_a = None
+        cur_a = None
+        try:
+            db_a = self.conectar(incluir_bd=True)
+            cur_a = db_a.cursor()
+            cur_a.execute(
+                "SELECT id, fecha_hora, docente, alumno, grupo, tipo, retardos, faltas, visto_direccion "
+                "FROM alertas_asistencia ORDER BY id DESC LIMIT 30"
+            )
+            alertas_doc = cur_a.fetchall()
+            cur_a.execute("UPDATE alertas_asistencia SET visto_direccion=1 WHERE visto_direccion=0")
+            db_a.commit()
+        except MySQLError:
+            alertas_doc = []
+        finally:
+            cerrar_conexion(db_a, cur_a)
+
+        nuevas_n = sum(1 for r in alertas_doc if not int(r[8] or 0))
+        sec_ad = self.seccion(self.contenido, f"Alertas enviadas por docentes ({nuevas_n} nuevas)")
+        sec_ad.pack(fill="x", padx=18, pady=(6, 6))
+        if alertas_doc:
+            filas_ad = [
+                (r[1], r[2], ("● " if not int(r[8] or 0) else "") + str(r[3]), r[4], r[5], r[6], r[7])
+                for r in alertas_doc
+            ]
+            tabla_ad = self.crear_tabla(
+                sec_ad.body,
+                ("Fecha", "Docente", "Alumno", "Grupo", "Tipo", "Retardos", "Faltas"),
+                filas_ad,
+                {"Fecha": 120, "Docente": 140, "Alumno": 160},
+                5,
+            )
+            tabla_ad.tag_configure("nuevo", font=("Segoe UI", 9, "bold"), foreground=self.RED)
+            for item, r in zip(tabla_ad.get_children(), alertas_doc):
+                if not int(r[8] or 0):
+                    tabla_ad.item(item, tags=("nuevo",))
+        else:
+            tk.Label(sec_ad.body, text="Ningún docente ha enviado alertas todavía.", bg=self.WHITE, fg=self.MUTED, font=("Segoe UI", 9)).pack(anchor="w")
+
         sec_al = self.seccion(self.contenido, "Alertas de Asistencia")
         sec_al.pack(fill="both", expand=True, padx=18, pady=(6, 14))
         tk.Label(
@@ -4263,8 +5024,8 @@ class PanelDireccion:
             db = self.conectar(incluir_bd=True)
             cur = db.cursor()
             cur.execute(
-                "SELECT id, alumno, grupo, fecha, motivo, evidencia_ruta, estado "
-                "FROM justificantes ORDER BY id DESC"
+                "SELECT j.id, COALESCE(a.nombre, j.alumno), j.grupo, j.fecha, j.motivo, j.evidencia_ruta, j.estado "
+                "FROM justificantes j LEFT JOIN alumnos a ON a.id = j.alumno_id ORDER BY j.id DESC"
             )
             just_rows = cur.fetchall()
         except MySQLError as e:
@@ -4309,7 +5070,7 @@ class PanelDireccion:
                 messagebox.showwarning("Selecciona", "Selecciona un justificante.")
                 return
             jid = str(jtable.item(jtable.selection()[0], "values")[0])
-            abrir_visor_evidencia(self.root, rutas_por_id.get(jid, ""))
+            abrir_visor_evidencia(self.root, ruta_evidencia_para_ver(jid, rutas_por_id.get(jid, "")))
 
         def validar_justificante():
             if not jtable.selection():
@@ -4704,6 +5465,171 @@ class PanelDireccion:
         self.configurar_estilos()
         self.crear_panel("Configuración")
 
+    # ------------------------------------------------------------------
+    # Cierre de ciclo escolar
+    # ------------------------------------------------------------------
+    def _en_segundo_plano(self, trabajo, al_terminar):
+        """Ejecuta trabajo() en un hilo y llama a al_terminar(resultado, error) en el hilo de la interfaz."""
+        estado = {"listo": False, "resultado": None, "error": None}
+
+        def correr():
+            try:
+                estado["resultado"] = trabajo()
+            except Exception as e:
+                estado["error"] = e
+            finally:
+                estado["listo"] = True
+
+        threading.Thread(target=correr, daemon=True).start()
+
+        def revisar():
+            if not estado["listo"]:
+                self.root.after(150, revisar)
+                return
+            al_terminar(estado["resultado"], estado["error"])
+
+        self.root.after(150, revisar)
+
+    def _seccion_ciclo_escolar(self):
+        sec = self.seccion(self.contenido, "Ciclo escolar")
+        sec.pack(fill="x", padx=18, pady=6)
+        box = sec.body
+        fg_c = texto_legible_sobre(self.WHITE)
+
+        ciclo = ciclo_escolar_por_defecto()
+        cerrados = []
+        db = None
+        cur = None
+        try:
+            db = self.conectar(incluir_bd=True)
+            cur = db.cursor()
+            ciclo = obtener_ciclo_actual(cur)
+            cur.execute("SELECT nombre, cerrado_en FROM ciclos_escolares ORDER BY id DESC LIMIT 5")
+            cerrados = cur.fetchall()
+        except MySQLError as e:
+            messagebox.showerror("Error MySQL", str(e))
+        finally:
+            cerrar_conexion(db, cur)
+
+        tk.Label(box, text=f"Ciclo actual: {ciclo}", bg=self.WHITE, fg=fg_c, font=("Segoe UI", 9, "bold")).pack(anchor="w")
+        tk.Label(
+            box,
+            text="Al cerrar el ciclo, el historial de asistencias, incidencias, seguimientos "
+                 "y justificantes se archiva (no se pierde), los retardos y faltas vuelven a 0 y los alumnos "
+                 "pasan al siguiente grado (los de 6° egresan).",
+            bg=self.LAVENDER,
+            fg=texto_legible_sobre(self.LAVENDER),
+            padx=10,
+            pady=8,
+            justify="left",
+            wraplength=340,
+        ).pack(fill="x", pady=(4, 8))
+        self.boton(box, "Cerrar ciclo escolar…", self.cerrar_ciclo_escolar, self.RED, "#FFFFFF").pack(anchor="w")
+
+        if cerrados:
+            tk.Label(box, text="Ciclos archivados", bg=self.WHITE, fg=fg_c, font=("Segoe UI", 9, "bold")).pack(anchor="w", pady=(10, 2))
+            for nombre, cerrado_en in cerrados:
+                tk.Label(
+                    box, text=f"• {nombre} · cerrado el {str(cerrado_en)[:10]}", bg=self.WHITE, fg=self.MUTED
+                ).pack(anchor="w")
+
+    def cerrar_ciclo_escolar(self):
+        db = None
+        cur = None
+        try:
+            db = self.conectar(incluir_bd=True)
+            cur = db.cursor()
+            ciclo = obtener_ciclo_actual(cur)
+            plan = vista_previa_cierre_ciclo(cur)
+        except MySQLError as e:
+            messagebox.showerror("Error MySQL", str(e))
+            return
+        finally:
+            cerrar_conexion(db, cur)
+
+        c = plan["conteos"]
+        n_promueven = sum(n for _g, _o, _d, n in plan["promover"])
+        n_egresan = sum(n for _g, n in plan["egresan"])
+        lineas = [
+            f"Ciclo que se cerrará: {ciclo}",
+            "",
+            "Se archivarán y limpiarán:",
+            f"  • {c['asistencias']} registros de asistencia",
+            f"  • {c['incidencias']} incidencias",
+            f"  • {c['seguimientos']} notas de seguimiento",
+            f"  • {c['justificantes']} justificantes",
+            f"  • {c['alertas']} alertas de asistencia",
+            f"Se reiniciarán a 0 los retardos y faltas de {plan['total_alumnos']} alumnos.",
+            "",
+            f"Si promueves: {n_promueven} alumnos suben de grado y {n_egresan} egresan (6°).",
+        ]
+        if plan["sin_destino"]:
+            lineas += ["", "⚠ No existen estos grupos destino (créalos antes de promover):"]
+            lineas += [f"  • {d}  (para los {n} alumnos de {g})" for g, d, n in plan["sin_destino"]]
+        if plan["sin_grado"]:
+            lineas += ["", "Estos grupos no tienen formato 'N° X' y no cambiarán de grupo:"]
+            lineas += [f"  • {g} ({n} alumnos)" for g, n in plan["sin_grado"]]
+        lineas += ["", "Esta acción no se puede deshacer desde el programa.", "", "¿Deseas continuar?"]
+        if not messagebox.askyesno("Cerrar ciclo escolar", "\n".join(lineas), icon="warning", parent=self.root):
+            return
+
+        opciones_promocion = ["Sí, promover alumnos de grado", "No, solo reiniciar contadores"]
+        datos = self.formulario_modal(
+            "Confirmar cierre de ciclo",
+            [
+                ("Nuevo ciclo escolar (AAAA-AAAA)", siguiente_ciclo(ciclo), None),
+                ("¿Promover alumnos de grado?", opciones_promocion[0], opciones_promocion),
+                ("Escribe CERRAR para confirmar", "", None),
+            ],
+        )
+        if not datos:
+            return
+        nuevo_ciclo = datos["Nuevo ciclo escolar (AAAA-AAAA)"].strip()
+        promover = datos["¿Promover alumnos de grado?"] == opciones_promocion[0]
+        if datos["Escribe CERRAR para confirmar"].strip().upper() != "CERRAR":
+            messagebox.showwarning("Sin confirmar", "Debes escribir la palabra CERRAR para continuar. No se hizo ningún cambio.")
+            return
+        if not ciclo_valido(nuevo_ciclo):
+            messagebox.showwarning("Ciclo inválido", "Escribe el ciclo como AAAA-AAAA con años consecutivos, por ejemplo 2026-2027.")
+            return
+        if promover and plan["sin_destino"]:
+            messagebox.showwarning(
+                "Faltan grupos",
+                "No se puede promover porque faltan grupos destino. Crea esos grupos o elige "
+                "«No, solo reiniciar contadores».",
+            )
+            return
+
+        self.root.configure(cursor="watch")
+
+        def terminado(resultado, error):
+            try:
+                self.root.configure(cursor="")
+            except tk.TclError:
+                return
+            if error:
+                messagebox.showerror(
+                    "No se cerró el ciclo",
+                    f"Ocurrió un error y no se modificó ningún dato:\n{error}",
+                    parent=self.root,
+                )
+                return
+            a = resultado["archivados"]
+            messagebox.showinfo(
+                "Ciclo cerrado",
+                f"Ciclo {resultado['ciclo_cerrado']} cerrado. Nuevo ciclo: {resultado['nuevo_ciclo']}.\n\n"
+                f"Alumnos promovidos: {resultado['promovidos']}\n"
+                f"Alumnos egresados: {resultado['egresados']}\n"
+                f"Archivado: {a['asistencias']} asistencias, {a['incidencias']} incidencias, "
+                f"{a['seguimientos']} seguimientos, {a['justificantes']} justificantes.",
+                parent=self.root,
+            )
+            if self.pagina == "Configuración":
+                self.mostrar("Configuración")
+
+        self._en_segundo_plano(lambda: ejecutar_cierre_ciclo(nuevo_ciclo, promover), terminado)
+
+
     def pagina_configuracion(self):
         sec_col = self.seccion(self.contenido, "Personalización de colores por usuario (MySQL)")
         sec_col.pack(fill="x", padx=18, pady=(14, 6))
@@ -4736,6 +5662,8 @@ class PanelDireccion:
             justify="left",
         ).pack(anchor="w", pady=(2, 10))
         self.boton(box, "Volver al inicio", lambda: self.mostrar("Inicio"), self.PURPLE, texto_legible_sobre(self.PURPLE)).pack(anchor="w")
+
+        self._seccion_ciclo_escolar()
 
 
 class PanelDocente:
@@ -4899,7 +5827,7 @@ class PanelDocente:
             highlightthickness=0,
         )
 
-    def formulario_modal(self, titulo, campos):
+    def formulario_modal(self, titulo, campos, permitir_vacios=False):
         ventana = tk.Toplevel(self.root)
         ventana.title(titulo)
         ventana.configure(bg=self.BG)
@@ -4949,7 +5877,7 @@ class PanelDocente:
 
         def guardar(event=None):
             valores = {nombre: control.get().strip() for nombre, control in controles.items()}
-            if any(not valor for valor in valores.values()):
+            if not permitir_vacios and any(not valor for valor in valores.values()):
                 messagebox.showwarning("Incompletos", "Completa todos los campos.", parent=ventana)
                 return
             resultado["valores"] = valores
@@ -5058,9 +5986,9 @@ class PanelDocente:
         else:
             brand = tk.Frame(self.menu, bg=self.NAVY, padx=14, pady=16)
             brand.pack(fill="x")
-            tk.Label(brand, text="PRIMARIA", bg=self.NAVY, fg=self.TEAL, font=("Segoe UI", 8, "bold")).pack(anchor="w")
+            tk.Label(brand, text="PRIMARIA", bg=self.NAVY, fg=azul_claro_menu(self.NAVY, "acento"), font=("Segoe UI", 8, "bold")).pack(anchor="w")
             tk.Label(brand, text="Nezahualcóyotl", bg=self.NAVY, fg=self.TEXT_NAV, font=("Segoe UI", 13, "bold")).pack(anchor="w")
-            tk.Label(brand, text=f"{self.usuario_login} · {self.docente_nombre} ({grupo_actual})", bg=self.NAVY, fg=self.MUTED, font=("Segoe UI", 8), wraplength=180, justify="left").pack(anchor="w", pady=(4, 0))
+            tk.Label(brand, text=f"{self.usuario_login} · {self.docente_nombre} ({grupo_actual})", bg=self.NAVY, fg=azul_claro_menu(self.NAVY, "suave"), font=("Segoe UI", 8), wraplength=180, justify="left").pack(anchor="w", pady=(4, 0))
 
         tk.Frame(self.menu, bg=self.DARK, height=1).pack(fill="x", padx=12, pady=(0, 8))
 
@@ -5551,11 +6479,14 @@ class PanelDocente:
 
             if codigo_boton == "J":
                 cur.execute(
-                    "INSERT INTO justificantes (alumno, grupo, fecha, motivo, evidencia_ruta, estado) VALUES (%s, %s, %s, %s, '', 'Pendiente')",
-                    (nombre_alumno, grupo_alumno, hoy, motivo_just),
+                    "INSERT INTO justificantes (alumno_id, alumno, grupo, fecha, motivo, evidencia_ruta, estado) VALUES (%s, %s, %s, %s, %s, '', 'Pendiente')",
+                    (alumno_id, nombre_alumno, grupo_alumno, hoy, motivo_just),
                 )
 
+            alerta_nueva = self._registrar_alerta_acumulada(cur, alumno_id)
             db.commit()
+            if alerta_nueva:
+                self._avisar_alerta_docente(alerta_nueva)
             self.mostrar("Asistencia")
         except MySQLError as e:
             messagebox.showerror("Error MySQL", str(e))
@@ -5886,22 +6817,24 @@ class PanelDocente:
                 messagebox.showwarning("Incompletos", "Selecciona un alumno y escribe el motivo.")
                 return
 
-            ruta_guardada = ""
+            nombre_ev, datos_ev = "", None
             if ruta_evidencia_var.get().strip():
-                res_ev = guardar_evidencia_imagen(ruta_evidencia_var.get().strip(), parent_win=self.root)
+                res_ev = leer_evidencia_imagen(ruta_evidencia_var.get().strip(), parent_win=self.root)
                 if res_ev is None:
                     return
-                ruta_guardada = res_ev
+                nombre_ev, datos_ev = res_ev
 
             grupo_al = next((a[2] for a in alumnos if a[1] == nombre_al), self.grupos[0] if self.grupos else "General")
+            id_al = next((a[0] for a in alumnos if a[1] == nombre_al), None)
             db_r = None
             cur_r = None
             try:
                 db_r = self.conectar(incluir_bd=True)
                 cur_r = db_r.cursor()
                 cur_r.execute(
-                    "INSERT INTO justificantes (alumno, grupo, fecha, motivo, evidencia_ruta, estado) VALUES (%s, %s, %s, %s, %s, 'Pendiente')",
-                    (nombre_al, grupo_al, date.today().isoformat(), motivo_txt, ruta_guardada),
+                    "INSERT INTO justificantes (alumno_id, alumno, grupo, fecha, motivo, evidencia_ruta, evidencia_blob, evidencia_nombre, estado) "
+                    "VALUES (%s, %s, %s, %s, %s, %s, %s, %s, 'Pendiente')",
+                    (id_al, nombre_al, grupo_al, date.today().isoformat(), motivo_txt, nombre_ev, datos_ev, nombre_ev),
                 )
                 db_r.commit()
                 messagebox.showinfo("Enviado a Dirección", "Justificante registrado y enviado al apartado de Dirección.")
@@ -5927,7 +6860,8 @@ class PanelDocente:
             cur = db.cursor()
             placeholders = ",".join(["%s"] * len(self.grupos)) if self.grupos else "'__NONE__'"
             cur.execute(
-                f"SELECT id, alumno, grupo, fecha, motivo, evidencia_ruta, estado, visto_docente FROM justificantes WHERE grupo IN ({placeholders}) ORDER BY id DESC",
+                f"SELECT j.id, COALESCE(a.nombre, j.alumno), j.grupo, j.fecha, j.motivo, j.evidencia_ruta, j.estado, j.visto_docente "
+                f"FROM justificantes j LEFT JOIN alumnos a ON a.id = j.alumno_id WHERE j.grupo IN ({placeholders}) ORDER BY j.id DESC",
                 tuple(self.grupos),
             )
             for jid, jal, jgrp, jfch, jmot, jev, jest, jvisto in cur.fetchall():
@@ -5980,13 +6914,14 @@ class PanelDocente:
                 messagebox.showwarning("Selecciona", "Selecciona un justificante.")
                 return
             jid = str(jtable_doc.item(jtable_doc.selection()[0], "values")[0])
-            abrir_visor_evidencia(self.root, rutas_doc.get(jid, ""))
+            abrir_visor_evidencia(self.root, ruta_evidencia_para_ver(jid, rutas_doc.get(jid, "")))
 
         self.boton(sec_list.body, "Ver evidencia adjunta", ver_ev_doc, self.PURPLE, texto_legible_sobre(self.PURPLE)).pack(anchor="w", pady=(8, 0))
 
     def carga_masiva_justificantes(self):
         alumnos = self.obtener_alumnos_docente()
         grupo_por_alumno = {a[1].strip().lower(): a[2] for a in alumnos}
+        id_por_alumno = {a[1].strip().lower(): a[0] for a in alumnos}
         grupo_defecto = self.grupos[0] if self.grupos else "General"
 
         def procesar(filas):
@@ -6004,11 +6939,16 @@ class PanelDocente:
                     nombre_al = fila[0]
                     motivo = fila[1]
                     fecha_reg = fila[2] if len(fila) >= 3 and fila[2] else date.today().isoformat()
+                    try:
+                        fecha_reg = datetime.strptime(str(fecha_reg).strip(), "%Y-%m-%d").date().isoformat()
+                    except ValueError:
+                        errores.append(f"Fila {idx}: fecha inválida '{fecha_reg}' (usa AAAA-MM-DD).")
+                        continue
                     estado = fila[3] if len(fila) >= 4 and fila[3] else "Pendiente"
                     grupo_al = grupo_por_alumno.get(nombre_al.lower(), grupo_defecto)
                     cur.execute(
-                        "INSERT INTO justificantes (alumno, grupo, fecha, motivo, evidencia_ruta, estado) VALUES (%s, %s, %s, %s, '', %s)",
-                        (nombre_al, grupo_al, fecha_reg, motivo, estado),
+                        "INSERT INTO justificantes (alumno_id, alumno, grupo, fecha, motivo, evidencia_ruta, estado) VALUES (%s, %s, %s, %s, %s, '', %s)",
+                        (id_por_alumno.get(nombre_al.lower()), nombre_al, grupo_al, fecha_reg, motivo, estado),
                     )
                     insertados += 1
                 db.commit()
@@ -6131,7 +7071,7 @@ class PanelDocente:
 
         def editar_celda(dia, franja):
             actual = celdas.get((dia, franja), "")
-            datos = self.formulario_modal(f"{dia} · {franja}", [("Asignatura (vacío = dejar libre)", actual, None)])
+            datos = self.formulario_modal(f"{dia} · {franja}", [("Asignatura (vacío = dejar libre)", actual, None)], permitir_vacios=True)
             if datos is None:
                 return
             materia = list(datos.values())[0].strip()[:100]
@@ -6145,7 +7085,7 @@ class PanelDocente:
                 self._horario_sql("DELETE FROM horario_clases WHERE grupo=%s AND dia=%s AND franja=%s", (grupo_actual, dia, franja))
 
         def editar_franja(franja):
-            datos = self.formulario_modal(f"Franja {franja}", [("Horario (vacío = eliminar la fila)", franja, None)])
+            datos = self.formulario_modal(f"Franja {franja}", [("Horario (vacío = eliminar la fila)", franja, None)], permitir_vacios=True)
             if datos is None:
                 return
             nueva = list(datos.values())[0].strip()
@@ -6447,6 +7387,24 @@ class PanelDocente:
         self.cal_mes_doc, self.cal_anio_doc = mes, anio
         self.mostrar("Calendario Oficial")
 
+    def _detalle_dia_calendario_doc(self, fecha_iso, eventos):
+        win = tk.Toplevel(self.root)
+        win.title(f"Eventos del {fecha_iso}")
+        win.configure(bg=self.WHITE)
+        win.geometry("420x300")
+        win.transient(self.root)
+        fg = texto_legible_sobre(self.WHITE)
+        tk.Label(win, text=f"Eventos del {fecha_iso}", bg=self.WHITE, fg=fg, font=("Segoe UI", 12, "bold")).pack(anchor="w", padx=16, pady=(16, 8))
+        if eventos:
+            for hora, titulo in eventos:
+                fila = tk.Frame(win, bg=self.GREEN_SOFT, padx=10, pady=6)
+                fila.pack(fill="x", padx=16, pady=3)
+                tk.Label(fila, text=hora, bg=self.GREEN_SOFT, fg=texto_legible_sobre(self.GREEN_SOFT), font=("Segoe UI", 9, "bold"), width=7, anchor="w").pack(side="left")
+                tk.Label(fila, text=titulo, bg=self.GREEN_SOFT, fg=texto_legible_sobre(self.GREEN_SOFT), font=("Segoe UI", 10), wraplength=300, justify="left", anchor="w").pack(side="left", fill="x", expand=True)
+        else:
+            tk.Label(win, text="No hay eventos registrados este día.", bg=self.WHITE, fg=self.MUTED, font=("Segoe UI", 10)).pack(anchor="w", padx=16)
+        self.boton(win, "Cerrar", win.destroy, self.BG, texto_legible_sobre(self.BG), True).pack(side="bottom", anchor="e", padx=16, pady=14)
+
     def pagina_calendario_docente(self):
         hoy = date.today()
         anio = getattr(self, "cal_anio_doc", hoy.year)
@@ -6460,7 +7418,11 @@ class PanelDocente:
         try:
             db = self.conectar(incluir_bd=True)
             cur = db.cursor()
-            cur.execute("SELECT fecha, hora, titulo FROM eventos WHERE fecha LIKE %s ORDER BY fecha, hora", (prefijo + "%",))
+            ultimo_dia_mes = calendar.monthrange(anio, mes)[1]
+            cur.execute(
+                "SELECT fecha, hora, titulo FROM eventos WHERE fecha BETWEEN %s AND %s ORDER BY fecha, hora",
+                (f"{anio:04d}-{mes:02d}-01", f"{anio:04d}-{mes:02d}-{ultimo_dia_mes:02d}"),
+            )
             eventos_mes = cur.fetchall()
             cur.execute("SELECT fecha, hora, titulo FROM eventos WHERE fecha >= %s ORDER BY fecha, hora LIMIT 8", (hoy.isoformat(),))
             proximos = cur.fetchall()
@@ -6469,20 +7431,72 @@ class PanelDocente:
         finally:
             cerrar_conexion(db, cur)
 
-        nombre_mes = MESES_ES[mes] if 1 <= mes <= 12 else str(mes)
-        sec = self.seccion(self.contenido, "Calendario Escolar (solo consulta)")
-        sec.pack(fill="x", padx=18, pady=(14, 6))
-        barra = tk.Frame(sec.body, bg=self.WHITE)
-        barra.pack(fill="x", pady=(0, 8))
-        self.boton(barra, "◀ Mes anterior", lambda: self._cambiar_mes_calendario_doc(-1), self.DARK, self.TEXT_NAV).pack(side="left", padx=(0, 6))
-        self.boton(barra, "Mes siguiente ▶", lambda: self._cambiar_mes_calendario_doc(1), self.DARK, self.TEXT_NAV).pack(side="left", padx=(0, 10))
-        tk.Label(barra, text=f"{nombre_mes} {anio}", bg=self.WHITE, fg=self.PURPLE if _color_claro_o_oscuro(self.WHITE) == "oscuro" else self.TEAL, font=("Segoe UI", 12, "bold")).pack(side="left")
-        self.boton(barra, "Hoy", lambda: (setattr(self, "cal_anio_doc", hoy.year), setattr(self, "cal_mes_doc", hoy.month), self.mostrar("Calendario Oficial")), self.BG, texto_legible_sobre(self.BG)).pack(side="right")
+        eventos_por_fecha = {}
+        for f_ev, h_ev, t_ev in eventos_mes:
+            eventos_por_fecha.setdefault(str(f_ev)[:10], []).append((str(h_ev or "08:00"), str(t_ev)))
 
-        if eventos_mes:
-            self.crear_tabla(sec.body, ("Fecha", "Hora", "Evento"), eventos_mes, {"Evento": 340}, 7)
-        else:
-            tk.Label(sec.body, text="No hay eventos registrados en este mes.", bg=self.WHITE, fg=self.MUTED, font=("Segoe UI", 9)).pack(anchor="w")
+        nombre_mes = MESES_ES[mes] if 1 <= mes <= 12 else str(mes)
+        sec = self.seccion(self.contenido, "Calendario Escolar")
+        sec.pack(fill="both", expand=True, padx=18, pady=(14, 6))
+        box = sec.body
+
+        barra = tk.Frame(box, bg=self.WHITE)
+        barra.pack(fill="x", pady=(0, 10))
+        self.boton(barra, "◀ Mes anterior", lambda: self._cambiar_mes_calendario_doc(-1), self.DARK, self.TEXT_NAV).pack(side="left", padx=(0, 6))
+        self.boton(barra, "Mes siguiente ▶", lambda: self._cambiar_mes_calendario_doc(1), self.DARK, self.TEXT_NAV).pack(side="left", padx=(0, 6))
+        self.boton(
+            barra, "Hoy",
+            lambda: (setattr(self, "cal_anio_doc", hoy.year), setattr(self, "cal_mes_doc", hoy.month), self.mostrar("Calendario Oficial")),
+            self.LAVENDER, texto_legible_sobre(self.LAVENDER),
+        ).pack(side="left", padx=(0, 12))
+        tk.Label(
+            barra, text=f"{nombre_mes} {anio}", bg=self.WHITE,
+            fg=self.PURPLE if _color_claro_o_oscuro(self.WHITE) == "oscuro" else self.TEAL,
+            font=("Segoe UI", 12, "bold"),
+        ).pack(side="left")
+        tk.Label(barra, text="Solo consulta · haz clic en un día para ver sus eventos", bg=self.WHITE, fg=self.MUTED, font=("Segoe UI", 8)).pack(side="right")
+
+        grid_cal = tk.Frame(box, bg=self.BORDER, padx=1, pady=1)
+        grid_cal.pack(fill="both", expand=True)
+        for col_idx, dia_nom in enumerate(DIAS_ES):
+            grid_cal.grid_columnconfigure(col_idx, weight=1, uniform="cal_cols_doc")
+            tk.Label(grid_cal, text=dia_nom, bg=self.NAVY, fg=self.TEXT_NAV, font=("Segoe UI", 9, "bold"), pady=8).grid(
+                row=0, column=col_idx, sticky="nsew", padx=1, pady=1
+            )
+
+        semanas = calendar.Calendar(firstweekday=0).monthdayscalendar(anio, mes)
+        for row_idx, semana in enumerate(semanas, start=1):
+            grid_cal.grid_rowconfigure(row_idx, weight=1, uniform="cal_rows_doc")
+            for col_idx, dia_num in enumerate(semana):
+                if dia_num == 0:
+                    celda = tk.Frame(grid_cal, bg=self.BG, height=95)
+                    celda.grid(row=row_idx, column=col_idx, sticky="nsew", padx=1, pady=1)
+                    celda.pack_propagate(False)
+                    continue
+                fecha_iso = f"{anio:04d}-{mes:02d}-{dia_num:02d}"
+                evs_dia = eventos_por_fecha.get(fecha_iso, [])
+                es_hoy = dia_num == hoy.day and mes == hoy.month and anio == hoy.year
+                bg_celda = self.BLUE_SOFT if es_hoy else (self.GREEN_SOFT if evs_dia else self.WHITE)
+                fg_celda = texto_legible_sobre(bg_celda)
+                celda = tk.Frame(grid_cal, bg=bg_celda, height=95, cursor="hand2")
+                celda.grid(row=row_idx, column=col_idx, sticky="nsew", padx=1, pady=1)
+                celda.pack_propagate(False)
+
+                top_celda = tk.Frame(celda, bg=bg_celda, padx=8, pady=6)
+                top_celda.pack(fill="x")
+                lbl_dia = tk.Label(top_celda, text=f"{dia_num} · Hoy" if es_hoy else str(dia_num), bg=bg_celda, fg=fg_celda, font=("Segoe UI", 10, "bold"))
+                lbl_dia.pack(side="left")
+                widgets_clic = [celda, top_celda, lbl_dia]
+                if evs_dia:
+                    badge = tk.Label(top_celda, text=f"● {len(evs_dia)}", bg=bg_celda, fg=self.GOLD, font=("Segoe UI", 8, "bold"))
+                    badge.pack(side="right")
+                    widgets_clic.append(badge)
+                    resumen = "\n".join(f"{h} · {tt}" for h, tt in evs_dia[:2]) + (f"\n+{len(evs_dia) - 2} más" if len(evs_dia) > 2 else "")
+                    lbl_ev = tk.Label(celda, text=resumen, bg=bg_celda, fg=fg_celda, font=("Segoe UI", 8, "bold"), anchor="nw", justify="left", wraplength=150, padx=8)
+                    lbl_ev.pack(fill="x", anchor="w")
+                    widgets_clic.append(lbl_ev)
+                for w_c in widgets_clic:
+                    w_c.bind("<Button-1>", lambda e, f=fecha_iso, ev=evs_dia: self._detalle_dia_calendario_doc(f, ev))
 
         sec_p = self.seccion(self.contenido, "Próximos eventos")
         sec_p.pack(fill="x", padx=18, pady=6)
@@ -6490,6 +7504,40 @@ class PanelDocente:
             self.crear_tabla(sec_p.body, ("Fecha", "Hora", "Evento"), proximos, {"Evento": 340}, 5)
         else:
             tk.Label(sec_p.body, text="No hay eventos próximos.", bg=self.WHITE, fg=self.MUTED, font=("Segoe UI", 9)).pack(anchor="w")
+
+    def _registrar_alerta_acumulada(self, cur, alumno_id):
+        """Si el alumno ya acumula faltas o retardos en el umbral de alerta, deja un aviso para Dirección
+        (solo cuando sus conteos cambiaron desde el último aviso, para no repetir). Usa el cursor
+        de la misma transacción. Devuelve (nombre, tipo, retardos, faltas) o None."""
+        cur.execute("SELECT nombre, grupo, retardos, faltas FROM alumnos WHERE id=%s", (alumno_id,))
+        fila = cur.fetchone()
+        if not fila:
+            return None
+        nombre, grupo, ret, fal = fila[0], fila[1], int(fila[2] or 0), int(fila[3] or 0)
+        if fal < UMBRAL_FALTAS and ret < UMBRAL_FALTAS:
+            return None
+        cur.execute(
+            "SELECT retardos, faltas FROM alertas_asistencia WHERE alumno_id=%s ORDER BY id DESC LIMIT 1",
+            (alumno_id,),
+        )
+        previa = cur.fetchone()
+        if previa and int(previa[0]) == ret and int(previa[1]) == fal:
+            return None
+        tipo = "Faltas" if fal >= UMBRAL_FALTAS else "Retardos"
+        cur.execute(
+            "INSERT INTO alertas_asistencia (fecha_hora, docente, alumno_id, alumno, grupo, tipo, retardos, faltas, visto_direccion) "
+            "VALUES (%s, %s, %s, %s, %s, %s, %s, %s, 0)",
+            (datetime.now().strftime("%Y-%m-%d %H:%M"), self.docente_nombre, alumno_id, nombre, grupo, tipo, ret, fal),
+        )
+        return nombre, tipo, ret, fal
+
+    def _avisar_alerta_docente(self, info):
+        nombre, tipo, ret, fal = info
+        messagebox.showwarning(
+            "Alerta de asistencia",
+            f"⚠ {nombre} ya acumula {fal} falta(s) y {ret} retardo(s) ({tipo}).\n\n"
+            "La alerta fue enviada a la Dirección.",
+        )
 
     def _corregir_asistencia_fecha(self, alumno_id, fecha, codigo):
         mapa = {"A": "Presente", "F": "Falta", "R": "Retardo", "J": "Justificante"}
@@ -6513,7 +7561,10 @@ class PanelDocente:
             else:
                 cur.execute("INSERT INTO asistencias (alumno_id, fecha, estado) VALUES (%s, %s, %s)", (alumno_id, fecha, nuevo))
             self._aplicar_delta_contador_alumno(cur, alumno_id, nuevo, 1)
+            alerta_nueva = self._registrar_alerta_acumulada(cur, alumno_id)
             db.commit()
+            if alerta_nueva:
+                self._avisar_alerta_docente(alerta_nueva)
             self.mostrar("Historial de Asistencia")
         except MySQLError as e:
             messagebox.showerror("Error MySQL", str(e))
@@ -6640,10 +7691,13 @@ class PanelDocente:
             db = self.conectar(incluir_bd=True)
             cur = db.cursor()
             filas = []
+            dt_mes = datetime.strptime(mes + "-01", "%Y-%m-%d")
+            f_ini = dt_mes.strftime("%Y-%m-01")
+            f_fin = dt_mes.replace(day=calendar.monthrange(dt_mes.year, dt_mes.month)[1]).strftime("%Y-%m-%d")
             for aid, nombre, grupo, ret_acum, fal_acum in alumnos:
                 cur.execute(
-                    "SELECT estado, COUNT(*) FROM asistencias WHERE alumno_id=%s AND fecha LIKE %s GROUP BY estado",
-                    (aid, mes + "-%"),
+                    "SELECT estado, COUNT(*) FROM asistencias WHERE alumno_id=%s AND fecha BETWEEN %s AND %s GROUP BY estado",
+                    (aid, f_ini, f_fin),
                 )
                 c = {e: int(n) for e, n in cur.fetchall()}
                 filas.append([
