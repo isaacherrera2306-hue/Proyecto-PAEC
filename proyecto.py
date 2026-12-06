@@ -74,6 +74,11 @@ class _ConvertidorFechaTexto(MySQLConverter):
         return None if value.startswith("0000") else value
 
     _NEWDATE_to_python = _DATE_to_python
+    # Las versiones actuales de mysql-connector buscan estos métodos en MINÚSCULAS
+    # (f"_{nombre.lower()}_to_python"); sin estos alias el conversor no se usaba y las
+    # columnas DATE llegaban como datetime.date en lugar de texto.
+    _date_to_python = _DATE_to_python
+    _newdate_to_python = _DATE_to_python
 
 
 _cfg_archivo = _leer_config_bd_archivo()
@@ -514,7 +519,7 @@ GRADO_MAXIMO = 6
 
 def _parsear_grupo(nombre):
     """'5° A' -> (5, 'A'). Si el nombre no tiene el formato 'N° X' devuelve (None, '')."""
-    m = re.match(r"^\s*(\d+)\s*°\s*(.*?)\s*$", str(nombre or ""))
+    m = re.match(r"^\s*(\d+)\s*[°º]\s*(.*?)\s*$", str(nombre or ""))
     if not m:
         return None, ""
     return int(m.group(1)), m.group(2)
@@ -563,7 +568,8 @@ def vista_previa_cierre_ciclo(cur):
         elif grado >= GRADO_MAXIMO:
             egresan.append((grupo, n))
         else:
-            destino = f"{grado + 1}° {resto}".strip()
+            simbolo = "º" if "º" in grupo else "°"  # respeta cómo escribió el grupo el usuario
+            destino = f"{grado + 1}{simbolo} {resto}".strip()
             if destino.lower() in existentes:
                 promover.append((grado, grupo, destino, n))
             else:
@@ -5515,8 +5521,8 @@ class PanelDireccion:
         tk.Label(
             box,
             text="Al cerrar el ciclo, el historial de asistencias, incidencias, seguimientos "
-                 "y justificantes se archiva (no se pierde), los retardos y faltas vuelven a 0 y los alumnos "
-                 "pasan al siguiente grado (los de 6° egresan).",
+                 "y justificantes se archiva (se conserva el texto; las imágenes de evidencia no), los retardos "
+                 "y faltas vuelven a 0 y los alumnos pasan al siguiente grado (los de 6° egresan).",
             bg=self.LAVENDER,
             fg=texto_legible_sobre(self.LAVENDER),
             padx=10,
