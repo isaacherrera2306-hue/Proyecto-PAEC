@@ -1051,6 +1051,279 @@ class PruebasEjecutarCierre(PruebaConBD):
 # ======================================================================
 # 7. Revisión estática del código fuente (pruebas de regresión)
 # ======================================================================
+# ======================================================================
+# 9. Asistencia y contadores (la lógica más importante del sistema)
+#    Usa una mini base de datos CON ESTADO para comprobar los resultados reales
+#    (no solo que se haya llamado a execute).
+# ======================================================================
+class CursorAsistencia:
+    def __init__(self, bd):
+        self.bd = bd
+        self._filas = []
+
+    def execute(self, sql, params=None):
+        limpio = " ".join(sql.split())
+        n_params = len(params) if params is not None else 0
+        assert limpio.count("%s") == n_params, f"{limpio.count('%s')} %s vs {n_params} parámetros en: {limpio[:120]}"
+        if self.bd.falla is not None:
+            raise self.bd.falla
+        self.bd.registro.append((limpio, params))
+        self._filas = []
+        bd = self.bd
+        if limpio == "UPDATE alumnos SET retardos = retardos + 1 WHERE id=%s":
+            bd.alumnos[params[0]]["retardos"] += 1
+        elif limpio == "UPDATE alumnos SET faltas = faltas + 1 WHERE id=%s":
+            bd.alumnos[params[0]]["faltas"] += 1
+        elif limpio == "UPDATE alumnos SET faltas = IF(faltas > 0, faltas - 1, 0) WHERE id=%s":
+            a = bd.alumnos[params[0]]
+            a["faltas"] = max(a["faltas"] - 1, 0)
+        elif limpio == "UPDATE alumnos SET retardos = IF(retardos > 0, retardos - 1, 0) WHERE id=%s":
+            a = bd.alumnos[params[0]]
+            a["retardos"] = max(a["retardos"] - 1, 0)
+        elif limpio == "SELECT retardos FROM alumnos WHERE id=%s":
+            self._filas = [(bd.alumnos[params[0]]["retardos"],)]
+        elif limpio == "SELECT nombre, grupo, retardos, faltas FROM alumnos WHERE id=%s":
+            a = bd.alumnos.get(params[0])
+            self._filas = [(a["nombre"], a["grupo"], a["retardos"], a["faltas"])] if a else []
+        elif limpio == "SELECT id, estado FROM asistencias WHERE alumno_id=%s AND fecha=%s":
+            self._filas = [(r["id"], r["estado"]) for r in bd.asistencias if r["alumno_id"] == params[0] and r["fecha"] == params[1]]
+        elif limpio == "UPDATE asistencias SET estado=%s WHERE id=%s":
+            next(r for r in bd.asistencias if r["id"] == params[1])["estado"] = params[0]
+        elif limpio == "INSERT INTO asistencias (alumno_id, fecha, estado) VALUES (%s, %s, %s)":
+            bd.asistencias.append({"id": len(bd.asistencias) + 1, "alumno_id": params[0], "fecha": params[1], "estado": params[2]})
+        elif limpio.startswith("INSERT INTO justificantes (alumno_id, alumno, grupo, fecha, motivo, evidencia_ruta, estado)"):
+            bd.justificantes.append({"alumno_id": params[0], "alumno": params[1], "grupo": params[2], "fecha": params[3], "motivo": params[4], "estado": "Pendiente"})
+        elif limpio == "SELECT retardos, faltas FROM alertas_asistencia WHERE alumno_id=%s ORDER BY id DESC LIMIT 1":
+            previas = [a for a in bd.alertas if a["alumno_id"] == params[0]]
+            self._filas = [(previas[-1]["retardos"], previas[-1]["faltas"])] if previas else []
+        elif limpio.startswith("INSERT INTO alertas_asistencia"):
+            bd.alertas.append({"fecha_hora": params[0], "docente": params[1], "alumno_id": params[2], "alumno": params[3],
+                               "grupo": params[4], "tipo": params[5], "retardos": params[6], "faltas": params[7]})
+        else:
+            raise AssertionError(f"Consulta no simulada (¿cambió el código?): {limpio[:140]}")
+
+    def fetchone(self):
+        return self._filas.pop(0) if self._filas else None
+
+    def fetchall(self):
+        filas, self._filas = self._filas, []
+        return filas
+
+    def close(self):
+        pass
+
+
+class BDAsistencia:
+    def __init__(self):
+        self.alumnos = {}
+        self.asistencias = []
+        self.justificantes = []
+        self.alertas = []
+        self.registro = []
+        self.commits = 0
+        self.falla = None
+
+    def alumno(self, aid=1, nombre="Alejandro Torres Silva", grupo="2° A", retardos=0, faltas=0):
+        self.alumnos[aid] = {"nombre": nombre, "grupo": grupo, "retardos": retardos, "faltas": faltas}
+        return aid
+
+    def cursor(self):
+        return CursorAsistencia(self)
+
+    def commit(self):
+        self.commits += 1
+
+    def close(self):
+        pass
+
+    def contadores(self, aid=1):
+        a = self.alumnos[aid]
+        return a["retardos"], a["faltas"]
+
+
+class PruebasAsistenciaYContadores(unittest.TestCase):
+    HOY = date.today().isoformat()
+    NOMBRE = "Alejandro Torres Silva"
+
+    def setUp(self):
+        self.bd = BDAsistencia()
+        self.bd.alumno()
+        self.msg = mock.patch.object(P, "messagebox")
+        self.messagebox = self.msg.start()
+        self.addCleanup(self.msg.stop)
+        self.docente = P.PanelDocente.__new__(P.PanelDocente)
+        self.docente.docente_nombre = "María López Gómez"
+        self.docente.conectar = lambda incluir_bd=True: self.bd
+        self.docente.mostrar = mock.Mock()
+        self.docente.formulario_modal = mock.Mock(return_value={f"Motivo de justificante · {self.NOMBRE}": "Cita médica"})
+
+    def marcar(self, codigo, aid=1):
+        a = self.bd.alumnos[aid]
+        self.docente._marcar_asistencia_rapida(aid, a["nombre"], a["grupo"], codigo)
+
+    def corregir(self, fecha, codigo, aid=1):
+        self.docente._corregir_asistencia_fecha(aid, fecha, codigo)
+
+    def estados_de_hoy(self):
+        return [r["estado"] for r in self.bd.asistencias if r["fecha"] == self.HOY]
+
+    # ---------- contadores ----------
+    def test_un_retardo_suma_un_retardo_y_ninguna_falta(self):
+        self.marcar("R")
+        self.assertEqual(self.bd.contadores(), (1, 0))
+
+    def test_tres_retardos_equivalen_a_una_falta(self):
+        for dia in ("2020-03-02", "2020-03-03", "2020-03-04"):
+            self.corregir(dia, "R")
+        self.assertEqual(self.bd.contadores(), (3, 1))
+
+    def test_dos_retardos_todavia_no_suman_falta(self):
+        for dia in ("2020-03-02", "2020-03-03"):
+            self.corregir(dia, "R")
+        self.assertEqual(self.bd.contadores(), (2, 0))
+
+    def test_revertir_el_tercer_retardo_quita_tambien_la_falta(self):
+        for dia in ("2020-03-02", "2020-03-03", "2020-03-04"):
+            self.corregir(dia, "R")
+        self.corregir("2020-03-04", "A")
+        self.assertEqual(self.bd.contadores(), (2, 0))
+
+    def test_una_falta_suma_y_al_corregirla_resta(self):
+        self.marcar("F")
+        self.assertEqual(self.bd.contadores(), (0, 1))
+        self.marcar("A")
+        self.assertEqual(self.bd.contadores(), (0, 0))
+
+    def test_los_contadores_nunca_quedan_negativos(self):
+        self.docente._aplicar_delta_contador_alumno(self.bd.cursor(), 1, "Falta", -1)
+        self.docente._aplicar_delta_contador_alumno(self.bd.cursor(), 1, "Retardo", -1)
+        self.assertEqual(self.bd.contadores(), (0, 0))
+
+    def test_asistencia_presente_no_cambia_contadores(self):
+        self.marcar("A")
+        self.assertEqual(self.bd.contadores(), (0, 0))
+        self.assertEqual(self.estados_de_hoy(), ["Presente"])
+
+    def test_cambiar_de_retardo_a_falta_ajusta_ambos_contadores(self):
+        self.marcar("R")
+        self.marcar("F")
+        self.assertEqual(self.bd.contadores(), (0, 1))
+
+    # ---------- un solo registro por día ----------
+    def test_marcar_el_mismo_estado_dos_veces_no_duplica(self):
+        self.marcar("F")
+        self.marcar("F")
+        self.assertEqual(self.bd.contadores(), (0, 1))
+        self.assertEqual(self.estados_de_hoy(), ["Falta"])
+        self.assertEqual(self.bd.commits, 1)  # la segunda pulsación no escribe nada en la base de datos
+
+    def test_cambiar_el_estado_actualiza_el_mismo_registro(self):
+        self.marcar("F")
+        self.marcar("A")
+        self.assertEqual(len(self.bd.asistencias), 1)
+        self.assertEqual(self.estados_de_hoy(), ["Presente"])
+
+    # ---------- justificante rápido (J) ----------
+    def test_j_pide_el_motivo_y_crea_un_justificante_pendiente(self):
+        self.marcar("J")
+        self.docente.formulario_modal.assert_called_once()
+        self.assertEqual(self.estados_de_hoy(), ["Justificante"])
+        self.assertEqual(self.bd.contadores(), (0, 0))
+        self.assertEqual(len(self.bd.justificantes), 1)
+        j = self.bd.justificantes[0]
+        self.assertEqual((j["alumno_id"], j["motivo"], j["estado"]), (1, "Cita médica", "Pendiente"))
+
+    def test_j_cancelado_no_registra_nada(self):
+        self.docente.formulario_modal.return_value = None
+        self.marcar("J")
+        self.assertEqual((self.bd.asistencias, self.bd.justificantes, self.bd.commits), ([], [], 0))
+
+    def test_de_falta_a_j_resta_la_falta(self):
+        self.marcar("F")
+        self.marcar("J")
+        self.assertEqual(self.bd.contadores(), (0, 0))
+
+    def test_j_repetido_crea_otro_justificante_comportamiento_actual(self):
+        # Documenta el comportamiento actual: pulsar J dos veces el mismo día crea DOS justificantes
+        # pendientes. Si decides evitarlo, cambia este test para esperar 1.
+        self.marcar("J")
+        self.marcar("J")
+        self.assertEqual(len(self.bd.justificantes), 2)
+
+    # ---------- alertas hacia la Dirección ----------
+    def test_la_tercera_falta_genera_alerta_y_avisa_al_docente(self):
+        self.bd.alumno(faltas=2)
+        self.marcar("F")
+        self.assertEqual(len(self.bd.alertas), 1)
+        alerta = self.bd.alertas[0]
+        self.assertEqual((alerta["tipo"], alerta["faltas"], alerta["docente"]), ("Faltas", 3, "María López Gómez"))
+        self.messagebox.showwarning.assert_called_once()
+
+    def test_con_dos_faltas_no_hay_alerta(self):
+        self.bd.alumno(faltas=1)
+        self.marcar("F")
+        self.assertEqual(self.bd.alertas, [])
+        self.messagebox.showwarning.assert_not_called()
+
+    def test_el_tercer_retardo_genera_alerta_de_retardos(self):
+        self.bd.alumno(retardos=2)
+        self.marcar("R")
+        self.assertEqual(self.bd.contadores(), (3, 1))
+        self.assertEqual([a["tipo"] for a in self.bd.alertas], ["Retardos"])
+
+    def test_no_repite_la_alerta_si_los_conteos_no_cambian(self):
+        self.bd.alumno(faltas=3)
+        self.bd.alertas.append({"alumno_id": 1, "retardos": 0, "faltas": 3})
+        self.marcar("A")
+        self.assertEqual(len(self.bd.alertas), 1)
+        self.messagebox.showwarning.assert_not_called()
+
+    def test_vuelve_a_alertar_si_los_conteos_cambian(self):
+        self.bd.alumno(faltas=3)
+        self.bd.alertas.append({"alumno_id": 1, "retardos": 0, "faltas": 3})
+        self.marcar("F")
+        self.assertEqual([a["faltas"] for a in self.bd.alertas], [3, 4])
+
+    def test_alerta_de_alumno_inexistente_devuelve_none(self):
+        self.assertIsNone(self.docente._registrar_alerta_acumulada(self.bd.cursor(), 999))
+
+    # ---------- corrección en el historial ----------
+    def test_corregir_una_fecha_futura_se_rechaza(self):
+        self.corregir("2999-01-01", "F")
+        self.messagebox.showwarning.assert_called_once()
+        self.assertEqual((self.bd.asistencias, self.bd.commits), ([], 0))
+
+    def test_corregir_sin_registro_previo_inserta_y_ajusta_contadores(self):
+        self.corregir("2020-05-04", "F")
+        self.assertEqual(self.bd.contadores(), (0, 1))
+        self.assertEqual([r["fecha"] for r in self.bd.asistencias], ["2020-05-04"])
+        self.docente.mostrar.assert_called_once_with("Historial de Asistencia")
+
+    def test_corregir_al_mismo_estado_no_hace_nada(self):
+        self.corregir("2020-05-04", "F")
+        commits = self.bd.commits
+        self.corregir("2020-05-04", "F")
+        self.assertEqual(self.bd.contadores(), (0, 1))
+        self.assertEqual(self.bd.commits, commits)
+
+    def test_corregir_de_falta_a_retardo_ajusta_los_contadores(self):
+        self.corregir("2020-05-04", "F")
+        self.corregir("2020-05-04", "R")
+        self.assertEqual(self.bd.contadores(), (1, 0))
+
+    # ---------- errores ----------
+    def test_un_error_de_mysql_se_muestra_y_no_se_propaga(self):
+        self.bd.falla = P.MySQLError("sin conexión")
+        self.marcar("F")
+        self.messagebox.showerror.assert_called_once()
+        self.assertEqual(self.bd.commits, 0)
+
+    def test_un_error_al_corregir_se_muestra_y_no_se_propaga(self):
+        self.bd.falla = P.MySQLError("sin conexión")
+        self.corregir("2020-05-04", "F")
+        self.messagebox.showerror.assert_called_once()
+
+
 class PruebasCodigoFuente(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
