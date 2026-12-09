@@ -230,31 +230,33 @@ else:
 
 EVIDENCIAS_DIR = os.path.join(BASE_DIR, "evidencias_justificantes")
 
+GRADOS_ESCOLARES = ["1°", "2°", "3°", "4°", "5°", "6°"]
+
 GRUPOS_INICIALES = [
-    ("1° A", "Sofía Hernández Vega", 31),
-    ("2° A", "María López Gómez", 35),
-    ("2° B", "Luis Ramírez Díaz", 33),
-    ("3° B", "Juan Pérez Cruz", 34),
-    ("4° A", "Ana Martínez Solís", 32),
-    ("5° A", "Anabel", 30),
+    ("1°", "Sofía Hernández Vega", 0),
+    ("2°", "María López Gómez", 0),
+    ("3°", "Juan Pérez Cruz", 0),
+    ("4°", "Ana Martínez Solís", 0),
+    ("5°", "Anabel", 0),
+    ("6°", "Por asignar", 0),
 ]
 
 ALUMNOS_INICIALES = [
-    ("Santiago Pérez Gómez", "2° A", 0, 0, "Laura Gómez", "5512345670"),
-    ("Valentina Cruz Ruiz", "2° A", 1, 0, "Carlos Cruz", "5512345671"),
-    ("Mateo Morales López", "2° A", 2, 0, "Patricia López", "5512345672"),
-    ("Sofía Castillo Vega", "2° A", 3, 1, "Ricardo Castillo", "5512345673"),
-    ("Alejandro Torres Silva", "2° A", 0, 3, "Mónica Silva", "5512345674"),
-    ("Camila Ortiz Mendoza", "2° A", 1, 0, "Fernando Ortiz", "5512345675"),
-    ("Diego Ramos Castro", "2° A", 0, 0, "Verónica Castro", "5512345676"),
-    ("Regina Flores Jiménez", "2° B", 0, 0, "Javier Flores", "5512345677"),
-    ("Daniel Vargas Soto", "2° B", 2, 1, "Elena Soto", "5512345678"),
-    ("Lucía Mendoza Ríos", "3° B", 1, 3, "Roberto Mendoza", "5512345679"),
-    ("Emiliano Herrera Luna", "4° A", 0, 0, "Adriana Luna", "5512345680"),
-    ("Ximena Rivas Domínguez", "4° A", 0, 0, "Miguel Rivas", "5512345681"),
-    ("Bruno Navarro León", "5° A", 2, 1, "Sandra León", "5512345682"),
-    ("Valeria Salgado Trejo", "5° A", 3, 0, "Héctor Salgado", "5512345683"),
-    ("Iker Guzmán Ríos", "5° A", 1, 0, "Beatriz Ríos", "5512345684"),
+    ("Santiago Pérez Gómez", "2°", 0, 0, "Laura Gómez", "5512345670"),
+    ("Valentina Cruz Ruiz", "2°", 1, 0, "Carlos Cruz", "5512345671"),
+    ("Mateo Morales López", "2°", 2, 0, "Patricia López", "5512345672"),
+    ("Sofía Castillo Vega", "2°", 3, 1, "Ricardo Castillo", "5512345673"),
+    ("Alejandro Torres Silva", "2°", 0, 3, "Mónica Silva", "5512345674"),
+    ("Camila Ortiz Mendoza", "2°", 1, 0, "Fernando Ortiz", "5512345675"),
+    ("Diego Ramos Castro", "2°", 0, 0, "Verónica Castro", "5512345676"),
+    ("Regina Flores Jiménez", "2°", 0, 0, "Javier Flores", "5512345677"),
+    ("Daniel Vargas Soto", "2°", 2, 1, "Elena Soto", "5512345678"),
+    ("Lucía Mendoza Ríos", "3°", 1, 3, "Roberto Mendoza", "5512345679"),
+    ("Emiliano Herrera Luna", "4°", 0, 0, "Adriana Luna", "5512345680"),
+    ("Ximena Rivas Domínguez", "4°", 0, 0, "Miguel Rivas", "5512345681"),
+    ("Bruno Navarro León", "5°", 2, 1, "Sandra León", "5512345682"),
+    ("Valeria Salgado Trejo", "5°", 3, 0, "Héctor Salgado", "5512345683"),
+    ("Iker Guzmán Ríos", "5°", 1, 0, "Beatriz Ríos", "5512345684"),
 ]
 
 
@@ -274,6 +276,215 @@ def _color_claro_o_oscuro(hex_color):
 
 def texto_legible_sobre(bg_hex, fallback_claro="#F8FAFC", fallback_oscuro="#0F172A"):
     return fallback_oscuro if _color_claro_o_oscuro(bg_hex) == "oscuro" else fallback_claro
+
+
+def _mezclar_hex(c1, c2, t=0.5):
+    """Mezcla dos colores #RRGGBB. t=0 → c1, t=1 → c2."""
+    try:
+        if not (isinstance(c1, str) and c1.startswith("#") and len(c1) == 7):
+            return c2
+        if not (isinstance(c2, str) and c2.startswith("#") and len(c2) == 7):
+            return c1
+        t = max(0.0, min(1.0, float(t)))
+        r1, g1, b1 = int(c1[1:3], 16), int(c1[3:5], 16), int(c1[5:7], 16)
+        r2, g2, b2 = int(c2[1:3], 16), int(c2[3:5], 16), int(c2[5:7], 16)
+        r = int(r1 + (r2 - r1) * t)
+        g = int(g1 + (g2 - g1) * t)
+        b = int(b1 + (b2 - b1) * t)
+        return f"#{r:02X}{g:02X}{b:02X}"
+    except (TypeError, ValueError):
+        return c1
+
+
+def _cancelar_anim_contenido(app):
+    job = getattr(app, "_anim_contenido_job", None)
+    if job is not None:
+        try:
+            app.root.after_cancel(job)
+        except Exception:
+            pass
+        app._anim_contenido_job = None
+
+
+def _animar_entrada_contenido(app, distancia=48, pasos=12, ms=14):
+    """Desliza el contenido al cambiar de sección (ease-out)."""
+    canvas = getattr(app, "canvas", None)
+    wid = getattr(app, "window_id", None)
+    if canvas is None or wid is None:
+        return
+    _cancelar_anim_contenido(app)
+
+    def paso(i):
+        try:
+            if not canvas.winfo_exists():
+                app._anim_contenido_job = None
+                return
+            if i >= pasos:
+                canvas.coords(wid, 0, 0)
+                app._anim_contenido_job = None
+                return
+            t = i / float(pasos)
+            eased = 1.0 - (1.0 - t) ** 3
+            x = int(distancia * (1.0 - eased))
+            canvas.coords(wid, x, 0)
+            app._anim_contenido_job = app.root.after(ms, lambda: paso(i + 1))
+        except tk.TclError:
+            app._anim_contenido_job = None
+
+    try:
+        canvas.coords(wid, distancia, 0)
+        canvas.update_idletasks()
+    except tk.TclError:
+        return
+    paso(0)
+
+
+def _animar_marca_menu(app, marca, ancho_final=5, pasos=8, ms=16):
+    """Pulso breve de la marca activa del menú."""
+    if marca is None:
+        return
+    job = getattr(app, "_anim_marca_job", None)
+    if job is not None:
+        try:
+            app.root.after_cancel(job)
+        except Exception:
+            pass
+        app._anim_marca_job = None
+
+    def paso(i):
+        try:
+            if not marca.winfo_exists():
+                app._anim_marca_job = None
+                return
+            if i >= pasos:
+                marca.configure(width=ancho_final)
+                app._anim_marca_job = None
+                return
+            # crece y vuelve un poco
+            if i < pasos // 2:
+                w = 3 + i
+            else:
+                w = ancho_final + (pasos - 1 - i)
+            marca.configure(width=max(3, w))
+            app._anim_marca_job = app.root.after(ms, lambda: paso(i + 1))
+        except tk.TclError:
+            app._anim_marca_job = None
+
+    paso(0)
+
+
+# Widgets donde el arrastre con dedo desplaza el canvas (no botones/entradas)
+_WIDGETS_SCROLL_TACTIL = {
+    "Frame", "TFrame", "Labelframe", "TLabelframe", "Label", "TLabel", "Canvas",
+}
+
+
+def _instalar_rueda_sobre_canvas(canvas):
+    """Rueda del mouse / gesto del touchpad sobre el canvas principal."""
+
+    def _on_wheel(event):
+        try:
+            if not canvas.winfo_exists():
+                return
+            if getattr(event, "delta", 0):
+                canvas.yview_scroll(int(-1 * (event.delta / 120)), "units")
+            elif getattr(event, "num", None) == 4:
+                canvas.yview_scroll(-3, "units")
+            elif getattr(event, "num", None) == 5:
+                canvas.yview_scroll(3, "units")
+        except tk.TclError:
+            pass
+        return "break"
+
+    def _activar(_e=None):
+        canvas.bind_all("<MouseWheel>", _on_wheel)
+        canvas.bind_all("<Button-4>", _on_wheel)
+        canvas.bind_all("<Button-5>", _on_wheel)
+
+    def _desactivar(_e=None):
+        canvas.unbind_all("<MouseWheel>")
+        canvas.unbind_all("<Button-4>")
+        canvas.unbind_all("<Button-5>")
+
+    canvas.bind("<Enter>", _activar, add="+")
+    canvas.bind("<Leave>", _desactivar, add="+")
+    # También al entrar al área de contenido embebido
+    return _activar, _desactivar
+
+
+def _instalar_arrastre_tactil(canvas, widget):
+    """Desplazamiento vertical con un dedo (Windows touch → eventos de mouse)."""
+    estado = getattr(canvas, "_tactil_estado", None)
+    if estado is None:
+        estado = {"y": None, "arrastrando": False}
+        canvas._tactil_estado = estado
+
+    def _press(event):
+        estado["y"] = event.y_root
+        estado["arrastrando"] = False
+
+    def _motion(event):
+        if estado["y"] is None:
+            return
+        dy = event.y_root - estado["y"]
+        if abs(dy) < 8 and not estado["arrastrando"]:
+            return
+        estado["arrastrando"] = True
+        try:
+            if canvas.winfo_exists():
+                # ~18 px por unidad de scroll; suave en pantallas táctiles
+                pasos = int(-dy / 18)
+                if pasos:
+                    canvas.yview_scroll(pasos, "units")
+                    estado["y"] = event.y_root
+        except tk.TclError:
+            pass
+
+    def _release(_event):
+        estaba = estado["arrastrando"]
+        estado["y"] = None
+        estado["arrastrando"] = False
+        if estaba:
+            return "break"
+
+    def _recorrer(w):
+        try:
+            cls = w.winfo_class()
+        except tk.TclError:
+            return
+        if cls in _WIDGETS_SCROLL_TACTIL:
+            w.bind("<ButtonPress-1>", _press, add="+")
+            w.bind("<B1-Motion>", _motion, add="+")
+            w.bind("<ButtonRelease-1>", _release, add="+")
+        try:
+            for hijo in w.winfo_children():
+                _recorrer(hijo)
+        except tk.TclError:
+            pass
+
+    _recorrer(widget)
+
+
+def _habilitar_soporte_tactil(app):
+    """Activa rueda/touchpad y arrastre táctil en el panel actual."""
+    canvas = getattr(app, "canvas", None)
+    contenido = getattr(app, "contenido", None)
+    if canvas is None:
+        return
+    try:
+        if not canvas.winfo_exists():
+            return
+    except tk.TclError:
+        return
+    if not getattr(app, "_tactil_rueda_lista", False):
+        _instalar_rueda_sobre_canvas(canvas)
+        app._tactil_rueda_lista = True
+    if contenido is not None:
+        try:
+            if contenido.winfo_exists():
+                _instalar_arrastre_tactil(canvas, contenido)
+        except tk.TclError:
+            pass
 
 
 def hash_password(clave_plana):
@@ -304,6 +515,177 @@ def maximizar_ventana(root):
     except tk.TclError:
         try:
             root.attributes("-zoomed", True)
+        except tk.TclError:
+            pass
+
+
+_CLAVES_PALETA_UI = (
+    "BG", "WHITE", "NAVY", "DARK", "PURPLE", "GOLD", "GOLD_LIGHT", "GOLD_DARK",
+    "LAVENDER", "MUTED", "BORDER", "BLUE_SOFT", "GREEN_SOFT", "YELLOW_SOFT",
+    "RED_SOFT", "RED", "RED_DARK", "TEAL", "TEXT_NAV", "TEXT_MAIN", "TEXT_SOFT",
+)
+
+
+def _snapshot_paleta_app(app):
+    return {k: getattr(app, k) for k in _CLAVES_PALETA_UI if hasattr(app, k)}
+
+
+def _norm_color_tk(valor, root=None):
+    if valor is None:
+        return None
+    s = str(valor).strip().lower()
+    if s.startswith("#") and len(s) == 4:
+        s = "#" + "".join(ch * 2 for ch in s[1:])
+    if s.startswith("#") and len(s) == 7:
+        return s
+    # Windows/Tk a veces devuelve nombres ('white') o colores de sistema
+    if root is not None:
+        try:
+            r, g, b = root.winfo_rgb(s)
+            return "#{:02x}{:02x}{:02x}".format(r // 256, g // 256, b // 256)
+        except tk.TclError:
+            pass
+    return s
+
+
+def _remapear_colores_arbol(widget, mapa, root=None):
+    """Recolorea un árbol de widgets sin destruirlos (sin flash)."""
+    opts = (
+        "bg", "fg", "activebackground", "activeforeground",
+        "highlightbackground", "highlightcolor", "selectcolor",
+        "insertbackground", "disabledforeground", "readonlybackground",
+    )
+    try:
+        keys = set(widget.keys())
+    except tk.TclError:
+        keys = set()
+    for opt in opts:
+        if opt not in keys:
+            continue
+        try:
+            actual = _norm_color_tk(widget.cget(opt), root)
+            if actual in mapa:
+                widget.configure(**{opt: mapa[actual]})
+        except tk.TclError:
+            pass
+    try:
+        for hijo in widget.winfo_children():
+            _remapear_colores_arbol(hijo, mapa, root)
+    except tk.TclError:
+        pass
+
+
+def _acumular_mapa_color(candidatos, viejo, nuevo, root=None):
+    """Acumula destinos posibles; colores ambiguos (p.ej. #F8FAFC en navy y en tarjeta) se omiten."""
+    if not viejo or not nuevo:
+        return
+    for key in {_norm_color_tk(viejo, root), _norm_color_tk(viejo)}:
+        if not key:
+            continue
+        candidatos.setdefault(key, set()).add(nuevo)
+
+
+def _mapa_sin_ambiguedades(candidatos):
+    """Solo remapea colores con un único destino claro."""
+    mapa = {}
+    for origen, destinos in candidatos.items():
+        if len(destinos) == 1:
+            mapa[origen] = next(iter(destinos))
+    return mapa
+
+
+def _es_color_claro(hex_color):
+    """True si el color es luminoso (fondo claro / texto claro)."""
+    return _color_claro_o_oscuro(hex_color) == "oscuro"
+
+
+def _corregir_contraste_arbol(widget, root=None):
+    """Tras remapear, corrige texto ilegible (p.ej. blanco sobre BG claro)."""
+    try:
+        keys = set(widget.keys())
+    except tk.TclError:
+        keys = set()
+    if "bg" in keys and "fg" in keys:
+        try:
+            bg = _norm_color_tk(widget.cget("bg"), root)
+            fg = _norm_color_tk(widget.cget("fg"), root)
+            if (
+                bg
+                and fg
+                and str(bg).startswith("#")
+                and str(fg).startswith("#")
+                and _es_color_claro(bg) == _es_color_claro(fg)
+            ):
+                nuevo_fg = texto_legible_sobre(bg)
+                cfg = {"fg": nuevo_fg}
+                if "insertbackground" in keys:
+                    try:
+                        cfg["insertbackground"] = nuevo_fg
+                    except Exception:
+                        pass
+                if "activeforeground" in keys:
+                    try:
+                        abg = _norm_color_tk(widget.cget("activebackground"), root)
+                        cfg["activeforeground"] = texto_legible_sobre(abg) if abg else nuevo_fg
+                    except tk.TclError:
+                        cfg["activeforeground"] = nuevo_fg
+                if "activebackground" in keys and "activeforeground" in cfg:
+                    pass
+                widget.configure(**cfg)
+        except tk.TclError:
+            pass
+    try:
+        for hijo in widget.winfo_children():
+            _corregir_contraste_arbol(hijo, root)
+    except tk.TclError:
+        pass
+
+
+def _aplicar_cambio_tema_sin_reconstruir(app, texto_boton_tema=None):
+    """Cambia claro/oscuro remapeando colores en vivo (evita vaciar la ventana)."""
+    root = app.root
+    anterior = _snapshot_paleta_app(app)
+    app.modo_oscuro = not app.modo_oscuro
+    app.colores_personalizados = None
+    app.actualizar_colores()
+    app.configurar_estilos()
+    root.configure(bg=app.BG)
+    nueva = _snapshot_paleta_app(app)
+    candidatos = {}
+    for clave, viejo in anterior.items():
+        _acumular_mapa_color(candidatos, viejo, nueva.get(clave), root)
+    # Superficies de tarjeta/fondo: texto legible sobre WHITE/BG (no NAVY: choca con TEXT_NAV)
+    for clave in ("WHITE", "BG"):
+        if clave in anterior and clave in nueva:
+            _acumular_mapa_color(
+                candidatos,
+                texto_legible_sobre(anterior[clave]),
+                texto_legible_sobre(nueva[clave]),
+                root,
+            )
+    if "NAVY" in anterior and "NAVY" in nueva:
+        for nivel in ("acento", "suave"):
+            _acumular_mapa_color(
+                candidatos,
+                azul_claro_menu(anterior["NAVY"], nivel),
+                azul_claro_menu(nueva["NAVY"], nivel),
+                root,
+            )
+    if app.modo_oscuro:
+        _acumular_mapa_color(candidatos, "#16A34A", "#4ADE80", root)
+        _acumular_mapa_color(candidatos, "#A16207", "#EAB308", root)
+    else:
+        _acumular_mapa_color(candidatos, "#4ADE80", "#16A34A", root)
+        _acumular_mapa_color(candidatos, "#EAB308", "#A16207", root)
+    mapa = _mapa_sin_ambiguedades(candidatos)
+    _remapear_colores_arbol(root, mapa, root)
+    # #F8FAFC es TEXT_NAV y también texto de tarjetas: el mapa lo omite; reparamos contraste
+    _corregir_contraste_arbol(root, root)
+    btn = getattr(app, "_btn_tema", None)
+    if btn is not None and texto_boton_tema is not None:
+        try:
+            if btn.winfo_exists():
+                btn.configure(text=texto_boton_tema)
         except tk.TclError:
             pass
 
@@ -523,6 +905,90 @@ def _parsear_grupo(nombre):
     if not m:
         return None, ""
     return int(m.group(1)), m.group(2)
+
+
+def _normalizar_a_grado(nombre_grupo):
+    """Convierte '2° A' / '2º B' / '2°' → '2°'. Solo grados 1–6."""
+    grado, _ = _parsear_grupo(nombre_grupo)
+    if grado is not None and 1 <= grado <= GRADO_MAXIMO:
+        return f"{grado}°"
+    s = str(nombre_grupo or "").strip()
+    return s if s in GRADOS_ESCOLARES else None
+
+
+def _etiqueta_grado_pestana(nombre_grupo):
+    """Etiqueta de pestaña: siempre el grado (1°…6°)."""
+    return _normalizar_a_grado(nombre_grupo) or (str(nombre_grupo or "Grupo").strip() or "Grupo")
+
+
+def _reasignar_grupo_en_tablas(cursor, origen, destino):
+    """Mueve referencias de un nombre de grupo a otro (p. ej. '2° A' → '2°')."""
+    if not origen or not destino or origen == destino:
+        return
+    for tabla in (
+        "alumnos",
+        "docentes",
+        "justificantes",
+        "horario_franjas",
+        "horario_clases",
+        "alertas_asistencia",
+    ):
+        try:
+            cursor.execute(f"UPDATE {tabla} SET grupo=%s WHERE grupo=%s", (destino, origen))
+        except MySQLError:
+            pass
+
+
+def normalizar_grupos_a_grados(cursor):
+    """Unifica grupos con letra (1° A, 2° B…) a un solo grupo por grado (1°…6°)."""
+    try:
+        cursor.execute("SELECT id, grupo, docente FROM grupos ORDER BY id ASC")
+        filas = list(cursor.fetchall())
+    except MySQLError:
+        return
+
+    for gid, grupo, _docente in filas:
+        destino = _normalizar_a_grado(grupo)
+        if not destino or grupo == destino:
+            continue
+        try:
+            cursor.execute("SELECT id FROM grupos WHERE grupo=%s", (destino,))
+            row = cursor.fetchone()
+            if row and int(row[0]) != int(gid):
+                _reasignar_grupo_en_tablas(cursor, grupo, destino)
+                cursor.execute("DELETE FROM grupos WHERE id=%s", (gid,))
+            else:
+                _reasignar_grupo_en_tablas(cursor, grupo, destino)
+                cursor.execute("UPDATE grupos SET grupo=%s WHERE id=%s", (destino, gid))
+        except MySQLError:
+            continue
+
+    # Garantiza que existan los 6 grados
+    for grado in GRADOS_ESCOLARES:
+        try:
+            cursor.execute(
+                "INSERT IGNORE INTO grupos (grupo, docente, alumnos) VALUES (%s, %s, 0)",
+                (grado, "Por asignar"),
+            )
+        except MySQLError:
+            pass
+
+    # Si quedó más de un docente en el mismo grado, conserva el primero
+    try:
+        cursor.execute(
+            """
+            DELETE d1 FROM docentes d1
+            INNER JOIN docentes d2
+              ON d1.grupo = d2.grupo AND d1.id > d2.id
+            """
+        )
+    except MySQLError:
+        pass
+
+    try:
+        sincronizar_conteo_grupos(cursor)
+    except MySQLError:
+        pass
 
 
 def ciclo_escolar_por_defecto(ref=None):
@@ -968,6 +1434,8 @@ def inicializar_base_datos_principal():
         migrar_justificantes_a_alumno_id(cur)
         db.commit()
         migrar_fechas_a_date(cur)
+        normalizar_grupos_a_grados(cur)
+        db.commit()
 
         cur.executemany(
             "INSERT IGNORE INTO metricas (nombre, valor) VALUES (%s, %s)",
@@ -984,6 +1452,7 @@ def inicializar_base_datos_principal():
                 "INSERT IGNORE INTO grupos (grupo, docente, alumnos) VALUES (%s, %s, %s)",
                 fila,
             )
+        normalizar_grupos_a_grados(cur)
 
         cur.execute("SELECT grupo, docente FROM grupos ORDER BY id ASC")
         for idx, (grp_n, doc_n) in enumerate(cur.fetchall(), start=1):
@@ -1001,7 +1470,7 @@ def inicializar_base_datos_principal():
         else:
             cur.executemany(
                 "INSERT IGNORE INTO alumnos (nombre, grupo, retardos, faltas, tutor, telefono) VALUES (%s, %s, %s, %s, %s, %s)",
-                [a for a in ALUMNOS_INICIALES if a[1] == "5° A"],
+                [a for a in ALUMNOS_INICIALES if a[1] == "5°"],
             )
         sincronizar_conteo_grupos(cur)
         db.commit()
@@ -1863,10 +2332,11 @@ class PanelDireccion:
         self.root.title("Primaria Nezahualcóyotl | Dirección y Docentes")
         self.root.minsize(320, 480)
         self.root.configure(bg=self.BG)
-        maximizar_ventana(self.root)
         self.pagina = "Inicio"
         self.compacto = False
         self._resize_job = None
+        self._suspender_resize = False
+        self._card_login_ancho = None
         inicializar_base_datos_principal()
         self.configurar_estilos()
         self.root.bind("<Configure>", self.detectar_tamano)
@@ -1897,11 +2367,35 @@ class PanelDireccion:
         self.TEXT_SOFT = texto_legible_sobre(self.WHITE, "#F8FAFC", "#0F172A")
 
     def cambiar_tema(self):
-        self.modo_oscuro = not self.modo_oscuro
-        self.colores_personalizados = None
-        self.actualizar_colores()
-        self.configurar_estilos()
-        self.crear_panel(self.pagina)
+        _aplicar_cambio_tema_sin_reconstruir(self)
+        btn = getattr(self, "_btn_tema", None)
+        if btn is not None:
+            try:
+                btn.configure(
+                    text=("Modo Claro" if self.modo_oscuro else "Modo Oscuro"),
+                    bg=self.BG,
+                    fg=texto_legible_sobre(self.BG),
+                    activebackground=self.DARK,
+                    activeforeground=self.TEXT_NAV,
+                )
+            except tk.TclError:
+                pass
+        if hasattr(self, "_refrescar_barra_rapida"):
+            self._refrescar_barra_rapida()
+        lbl = getattr(self, "lbl_top_seccion", None)
+        if lbl is not None:
+            try:
+                if lbl.winfo_exists():
+                    lbl.configure(bg=self.WHITE, fg=texto_legible_sobre(self.WHITE))
+            except tk.TclError:
+                pass
+        lbl_sub = getattr(self, "lbl_top_sub", None)
+        if lbl_sub is not None:
+            try:
+                if lbl_sub.winfo_exists():
+                    lbl_sub.configure(bg=self.WHITE, fg=self.MUTED)
+            except tk.TclError:
+                pass
 
     def conectar(self, incluir_bd=True):
         return conectar_mysql(incluir_bd=incluir_bd)
@@ -1923,7 +2417,7 @@ class PanelDireccion:
             background=bg_tabla,
             foreground=fg_tabla,
             fieldbackground=bg_tabla,
-            rowheight=34,
+            rowheight=40,
             borderwidth=0,
             font=("Segoe UI", 9),
         )
@@ -1932,7 +2426,7 @@ class PanelDireccion:
             background=header_bg,
             foreground=header_fg,
             font=("Segoe UI", 9, "bold"),
-            padding=(8, 8),
+            padding=(8, 10),
             relief="flat",
         )
         s.map(
@@ -1943,7 +2437,7 @@ class PanelDireccion:
 
         s.configure(
             "TCombobox",
-            padding=6,
+            padding=8,
             font=("Segoe UI", 9),
             fieldbackground=bg_tabla,
             background=header_bg,
@@ -1985,12 +2479,16 @@ class PanelDireccion:
             background=self.DARK,
             troughcolor=self.BG,
             borderwidth=0,
+            arrowsize=16,
+            width=14,
         )
         s.configure(
             "Horizontal.TScrollbar",
             background=self.DARK,
             troughcolor=self.BG,
             borderwidth=0,
+            arrowsize=16,
+            width=14,
         )
 
         self.root.option_add("*Entry.background", bg_tabla)
@@ -2010,10 +2508,10 @@ class PanelDireccion:
             fg=texto_col,
             activebackground=self.DARK,
             activeforeground=self.TEXT_NAV,
-            font=("Segoe UI", 8 if compacto else 9, "bold"),
+            font=("Segoe UI", 9 if compacto else 10, "bold"),
             bd=0,
-            padx=11,
-            pady=6 if compacto else 8,
+            padx=14,
+            pady=9 if compacto else 11,
             cursor="hand2",
             wraplength=220,
             relief="flat",
@@ -2104,11 +2602,55 @@ class PanelDireccion:
         ventana.wait_window()
         return resultado["valores"]
 
+    def _cancelar_reloj_login(self):
+        job = getattr(self, "_reloj_login_job", None)
+        if job is not None:
+            try:
+                self.root.after_cancel(job)
+            except Exception:
+                pass
+            self._reloj_login_job = None
+
     def limpiar_raiz(self):
-        for w in self.root.winfo_children():
-            w.destroy()
+        self._cancelar_reloj_login()
+        for w in list(self.root.winfo_children()):
+            try:
+                w.destroy()
+            except tk.TclError:
+                pass
+
+    def _mostrar_shell(self, shell):
+        """Muestra la UI nueva encima y luego elimina la anterior (sin frame vacío)."""
+        self.root.configure(bg=self.BG)
+        self._cancelar_reloj_login()
+        # Coloca la nueva UI a pantalla completa ANTES de borrar la vieja
+        shell.place(relx=0, rely=0, relwidth=1, relheight=1)
+        try:
+            shell.lift()
+        except tk.TclError:
+            pass
+        # Solo fuerza pintado si la ventana ya es visible (al abrir está withdraw)
+        try:
+            visible = bool(self.root.winfo_viewable())
+        except tk.TclError:
+            visible = False
+        if visible:
+            self.root.update_idletasks()
+        for w in list(self.root.winfo_children()):
+            if w is shell:
+                continue
+            try:
+                w.destroy()
+            except tk.TclError:
+                pass
+        try:
+            shell.lift()
+        except tk.TclError:
+            pass
 
     def detectar_tamano(self, event):
+        if getattr(self, "_suspender_resize", False):
+            return
         if event.widget is not self.root:
             return
         compacto = event.width < 930
@@ -2116,105 +2658,175 @@ class PanelDireccion:
             self.compacto = compacto
             if self._resize_job:
                 self.root.after_cancel(self._resize_job)
-            self._resize_job = self.root.after(100, self.reconstruir_panel)
+            self._resize_job = self.root.after(180, self.reconstruir_panel)
 
     def reconstruir_panel(self):
+        if getattr(self, "_suspender_resize", False):
+            return
         if not hasattr(self, "contenido") or not self.contenido.winfo_exists():
             return
         pagina = self.pagina
         self.crear_panel(pagina)
 
+    def _crear_logo_institucional(self, parent, tamaño=120):
+        """Sello circular nítido con transparencia (sin caja blanca)."""
+        ruta = os.path.join(_DIR_APP, "assets", "logo_sat.png")
+        try:
+            from PIL import Image, ImageTk, ImageDraw
+            if not os.path.isfile(ruta):
+                from generar_logo import generar_todo
+                generar_todo()
+            pil_img = Image.open(ruta).convert("RGBA")
+            # Forzar máscara circular por si el PNG trae esquinas opacas
+            w, h = pil_img.size
+            mask = Image.new("L", (w, h), 0)
+            ImageDraw.Draw(mask).ellipse((1, 1, w - 2, h - 2), fill=255)
+            pil_img.putalpha(mask)
+            display = pil_img.resize((tamaño, tamaño), Image.Resampling.LANCZOS)
+            photo = ImageTk.PhotoImage(display)
+            lbl = tk.Label(parent, image=photo, bg=self.NAVY, bd=0, highlightthickness=0)
+            lbl.image = photo
+            self._logo_login_img = photo
+            return lbl
+        except Exception:
+            return tk.Label(
+                parent,
+                text="SAT",
+                bg=self.NAVY,
+                fg=self.TEXT_NAV,
+                font=("Segoe UI", max(14, tamaño // 4), "bold"),
+                bd=0,
+                highlightthickness=0,
+            )
+
     def pantalla_login(self):
-        self.limpiar_raiz()
-        maximizar_ventana(self.root)
-<<<<<<< HEAD
-        login_bg = self.BG if self.modo_oscuro else self.WHITE
-=======
->>>>>>> e8f0f5a849b8681a83669b5fa69c22e891e571f2
+        self._suspender_resize = True
+        self.root.configure(bg=self.BG)
         login_input_bg = self.WHITE
         login_fg = texto_legible_sobre(login_input_bg)
         der_fg = texto_legible_sobre(self.WHITE)
 
-        root_grid = tk.Frame(self.root, bg=self.BG)
+        shell = tk.Frame(self.root, bg=self.BG)
+        root_grid = tk.Frame(shell, bg=self.BG)
         root_grid.pack(fill="both", expand=True)
 
         root_grid.grid_rowconfigure(0, weight=1)
-        root_grid.grid_columnconfigure(0, weight=2, minsize=340)
-        root_grid.grid_columnconfigure(1, weight=3, minsize=420)
+        root_grid.grid_columnconfigure(0, weight=30, minsize=260)
+        root_grid.grid_columnconfigure(1, weight=70, minsize=480)
 
         panel_izq = tk.Frame(root_grid, bg=self.NAVY)
         panel_izq.grid(row=0, column=0, sticky="nsew")
 
-        tk.Frame(panel_izq, bg=self.PURPLE, height=3).pack(fill="x")
+        tk.Frame(panel_izq, bg="#C9A227", height=3).pack(fill="x")
 
-        izq_body = tk.Frame(panel_izq, bg=self.NAVY, padx=32, pady=32)
-        izq_body.pack(fill="both", expand=True)
-
+        # Pie primero (abajo): fecha a la izquierda, hora en vivo a la derecha
+        pie_login = tk.Frame(panel_izq, bg=self.NAVY, padx=28, pady=20)
+        pie_login.pack(side="bottom", fill="x")
         tk.Label(
-            izq_body,
-            text="🏛",
+            pie_login,
+            text=f"Fecha del sistema · {date.today().strftime('%d/%m/%Y')}",
             bg=self.NAVY,
-            fg=self.TEXT_NAV,
-            font=("Segoe UI", 34),
-            bd=0,
-            highlightthickness=0,
-        ).pack(anchor="w", pady=(0, 16))
-
-        tk.Label(
-            izq_body,
-            text="SISTEMA DE GESTIÓN ESCOLAR",
-            bg=self.NAVY,
-            fg=azul_claro_menu(self.NAVY, "acento"),
-            font=("Segoe UI", 9, "bold"),
-        ).pack(anchor="w")
-
-        tk.Label(
-            izq_body,
-            text="Primaria\nNezahualcóyotl",
-            bg=self.NAVY,
-            fg=self.TEXT_NAV,
-            font=("Segoe UI", 24, "bold"),
-            justify="left",
-        ).pack(anchor="w", pady=(6, 12))
-
-        tk.Frame(izq_body, bg=self.DARK, height=1).pack(fill="x", pady=(0, 16))
-
-        tk.Label(
-            izq_body,
-            text="Control de asistencia diaria, seguimiento de grupos, incidencias, justificantes y reportes institucionales.",
-            bg=self.NAVY,
-            fg=azul_claro_menu(self.NAVY, "suave"),
+            fg="#64748B",
             font=("Segoe UI", 10),
-            wraplength=310,
-            justify="left",
-        ).pack(anchor="w")
-
-        tarjetas_info = tk.Frame(izq_body, bg=self.DARK, padx=14, pady=12)
-        tarjetas_info.pack(fill="x", pady=(22, 0))
-        for punto in (
-            "• Acceso diferenciado para Dirección y Docentes",
-            "• Alertas automáticas por faltas y retardos",
-            "• Respaldo centralizado en MySQL",
-        ):
-            tk.Label(
-                tarjetas_info,
-                text=punto,
-                bg=self.DARK,
-                fg=self.TEXT_NAV,
-                font=("Segoe UI", 9),
-                anchor="w",
-                justify="left",
-            ).pack(fill="x", pady=2)
-
-        tk.Frame(izq_body, bg=self.NAVY).pack(fill="both", expand=True)
-        tk.Frame(izq_body, bg=self.DARK, height=1).pack(fill="x", pady=(0, 10))
-        tk.Label(
-            izq_body,
-            text=f"Fecha del sistema: {date.today().strftime('%d/%m/%Y')}",
+            anchor="w",
+        ).pack(side="left")
+        self.lbl_reloj_login = tk.Label(
+            pie_login,
+            text="",
             bg=self.NAVY,
-            fg=azul_claro_menu(self.NAVY, "suave"),
+            fg="#C9A227",
+            font=("Segoe UI", 12, "bold"),
+            anchor="e",
+        )
+        self.lbl_reloj_login.pack(side="right")
+        self._actualizar_reloj_login()
+
+        # Layout editorial: bloque de marca / pilares
+        izq_outer = tk.Frame(panel_izq, bg=self.NAVY)
+        izq_outer.pack(fill="both", expand=True)
+        izq_outer.grid_rowconfigure(0, weight=1)
+        izq_outer.grid_rowconfigure(1, weight=0)
+        izq_outer.grid_rowconfigure(2, weight=3)
+        izq_outer.grid_columnconfigure(0, weight=1)
+
+        izq_body = tk.Frame(izq_outer, bg=self.NAVY, padx=40, pady=28)
+        izq_body.grid(row=1, column=0, sticky="ew")
+
+        marca = tk.Frame(izq_body, bg=self.NAVY)
+        marca.pack(fill="x", anchor="center")
+
+        self._crear_logo_institucional(marca, tamaño=112).pack(anchor="center", pady=(0, 18))
+
+        tk.Label(
+            marca,
+            text="SISTEMA DE ALERTA TEMPRANA",
+            bg=self.NAVY,
+            fg="#C9A227",
             font=("Segoe UI", 9, "bold"),
-        ).pack(anchor="w")
+            justify="center",
+        ).pack(anchor="center")
+
+        lbl_escuela = tk.Label(
+            marca,
+            text="Primaria Nezahualcóyotl",
+            bg=self.NAVY,
+            fg=self.TEXT_NAV,
+            font=("Segoe UI", 22, "bold"),
+            justify="center",
+        )
+        lbl_escuela.pack(anchor="center", pady=(8, 6))
+        marca.update_idletasks()
+        # Subrayado completo del nombre de la escuela
+        tk.Frame(
+            marca,
+            bg="#C9A227",
+            height=2,
+            width=max(180, lbl_escuela.winfo_reqwidth()),
+        ).pack(anchor="center", pady=(0, 8))
+
+        pilares = tk.Frame(izq_body, bg=self.NAVY)
+        pilares.pack(fill="x", anchor="w", pady=(160, 0))
+
+        items = (
+            ("01", "Acceso diferenciado", "Dirección y docentes"),
+            ("02", "Alertas automáticas", "Faltas y retardos"),
+            ("03", "Respaldo centralizado", "Base de datos MySQL"),
+        )
+        for i, (num, titulo, detalle) in enumerate(items):
+            if i > 0:
+                tk.Frame(pilares, bg="#1E3A5F", height=1).pack(fill="x", pady=(12, 12))
+
+            fila = tk.Frame(pilares, bg=self.NAVY)
+            fila.pack(fill="x", anchor="w")
+
+            tk.Label(
+                fila,
+                text=num,
+                bg=self.NAVY,
+                fg="#C9A227",
+                font=("Segoe UI", 9, "bold"),
+                width=3,
+                anchor="w",
+            ).pack(side="left", padx=(0, 10))
+
+            textos = tk.Frame(fila, bg=self.NAVY)
+            textos.pack(side="left", fill="x", expand=True)
+            tk.Label(
+                textos,
+                text=titulo,
+                bg=self.NAVY,
+                fg=self.TEXT_NAV,
+                font=("Segoe UI", 10, "bold"),
+                anchor="w",
+            ).pack(anchor="w")
+            tk.Label(
+                textos,
+                text=detalle,
+                bg=self.NAVY,
+                fg="#94A3B8",
+                font=("Segoe UI", 8),
+                anchor="w",
+            ).pack(anchor="w", pady=(1, 0))
 
         panel_der = tk.Frame(root_grid, bg=self.BG)
         panel_der.grid(row=0, column=1, sticky="nsew")
@@ -2222,47 +2834,58 @@ class PanelDireccion:
         top_der = tk.Frame(panel_der, bg=self.BG, padx=24, pady=16)
         top_der.pack(fill="x")
         btn_tema_txt = "☾ Modo oscuro" if not self.modo_oscuro else "☀ Modo claro"
-        self.boton(top_der, btn_tema_txt, self.cambiar_tema_login, self.WHITE, texto_legible_sobre(self.WHITE), True).pack(side="right")
-        self.boton(top_der, "⚙ Servidor", self.abrir_config_servidor, self.WHITE, texto_legible_sobre(self.WHITE), True).pack(side="right", padx=(0, 8))
-        lbl_estado_srv = tk.Label(top_der, text="● Comprobando servidor…", bg=self.BG, fg=self.MUTED, font=("Segoe UI", 9, "bold"))
+        self._top_der_login = top_der
+        self._btn_tema = self.boton(top_der, btn_tema_txt, self.cambiar_tema_login, self.WHITE, texto_legible_sobre(self.WHITE), True)
+        self._btn_tema.pack(side="right")
+        self._btn_servidor = self.boton(top_der, "⚙ Servidor", self.abrir_config_servidor, self.WHITE, texto_legible_sobre(self.WHITE), True)
+        self._btn_servidor.pack(side="right", padx=(0, 8))
+        lbl_estado_srv = tk.Label(top_der, text="● Comprobando servidor…", bg=self.BG, fg=self.MUTED, font=("Segoe UI", 10, "bold"))
         lbl_estado_srv.pack(side="left")
+        self._lbl_estado_srv = lbl_estado_srv
 
         card = tk.Frame(panel_der, bg=self.WHITE, highlightthickness=1, highlightbackground=self.BORDER)
-        card.place(relx=0.5, rely=0.5, anchor="center", width=450)
-        tk.Frame(card, bg=self.PURPLE, height=5).pack(fill="x")
-        form_box = tk.Frame(card, bg=self.WHITE, padx=38, pady=32)
+        card.place(relx=0.5, rely=0.5, anchor="center", width=520)
+        franja_login = tk.Frame(card, bg=self.PURPLE, height=5)
+        franja_login.pack(fill="x")
+        form_box = tk.Frame(card, bg=self.WHITE, padx=42, pady=36)
         form_box.pack(fill="x")
+        self._franja_card_login = franja_login
 
-        tk.Label(form_box, text="Bienvenido", bg=self.WHITE, fg=der_fg, font=("Segoe UI", 24, "bold")).pack(anchor="w")
-        tk.Label(
+        lbl_bienvenida = tk.Label(form_box, text="Bienvenido", bg=self.WHITE, fg=der_fg, font=("Segoe UI", 28, "bold"))
+        lbl_bienvenida.pack(anchor="w")
+        lbl_sublogin = tk.Label(
             form_box,
             text="Inicia sesión con las credenciales que te asignó la Dirección.",
-            bg=self.WHITE, fg=self.MUTED, font=("Segoe UI", 10), wraplength=370, justify="left",
-        ).pack(anchor="w", pady=(4, 24))
+            bg=self.WHITE, fg=self.MUTED, font=("Segoe UI", 11), wraplength=440, justify="left",
+        )
+        lbl_sublogin.pack(anchor="w", pady=(6, 26))
 
         def campo_con_icono(parent, icono, oculto=False):
             marco = tk.Frame(parent, bg=login_input_bg, highlightthickness=1, highlightbackground=self.BORDER)
-            tk.Label(marco, text=icono, bg=login_input_bg, fg=self.MUTED, font=("Segoe UI", 11), padx=10).pack(side="left")
+            lbl_ico = tk.Label(marco, text=icono, bg=login_input_bg, fg=self.MUTED, font=("Segoe UI", 13), padx=12)
+            lbl_ico.pack(side="left")
             entrada = tk.Entry(
-                marco, show="•" if oculto else "", font=("Segoe UI", 11),
+                marco, show="•" if oculto else "", font=("Segoe UI", 12),
                 bg=login_input_bg, fg=login_fg, insertbackground=login_fg,
                 relief="flat", bd=0, highlightthickness=0,
             )
-            entrada.pack(side="left", fill="x", expand=True, ipady=10)
+            entrada.pack(side="left", fill="x", expand=True, ipady=12)
             entrada.bind("<FocusIn>", lambda e: marco.configure(highlightbackground=self.PURPLE, highlightthickness=2))
             entrada.bind("<FocusOut>", lambda e: marco.configure(highlightbackground=self.BORDER, highlightthickness=1))
-            return marco, entrada
+            return marco, entrada, lbl_ico
 
-        tk.Label(form_box, text="USUARIO", bg=self.WHITE, fg=self.MUTED, font=("Segoe UI", 8, "bold")).pack(anchor="w", pady=(0, 5))
-        marco_usuario, usuario = campo_con_icono(form_box, "👤")
-        marco_usuario.pack(fill="x", pady=(0, 16))
+        lbl_usuario = tk.Label(form_box, text="USUARIO", bg=self.WHITE, fg=self.MUTED, font=("Segoe UI", 9, "bold"))
+        lbl_usuario.pack(anchor="w", pady=(0, 6))
+        marco_usuario, usuario, ico_usuario = campo_con_icono(form_box, "👤")
+        marco_usuario.pack(fill="x", pady=(0, 18))
         ultimo_usuario = cargar_ultimo_usuario()
         if ultimo_usuario:
             usuario.insert(0, ultimo_usuario)
 
-        tk.Label(form_box, text="CONTRASEÑA", bg=self.WHITE, fg=self.MUTED, font=("Segoe UI", 8, "bold")).pack(anchor="w", pady=(0, 5))
-        marco_clave, clave = campo_con_icono(form_box, "🔒", oculto=True)
-        marco_clave.pack(fill="x", pady=(0, 6))
+        lbl_clave = tk.Label(form_box, text="CONTRASEÑA", bg=self.WHITE, fg=self.MUTED, font=("Segoe UI", 9, "bold"))
+        lbl_clave.pack(anchor="w", pady=(0, 6))
+        marco_clave, clave, ico_clave = campo_con_icono(form_box, "🔒", oculto=True)
+        marco_clave.pack(fill="x", pady=(0, 8))
 
         def alternar_contrasena():
             if clave.cget("show"):
@@ -2276,21 +2899,38 @@ class PanelDireccion:
             marco_clave, text="Mostrar", command=alternar_contrasena,
             bg=login_input_bg, fg=self.PURPLE if _color_claro_o_oscuro(self.WHITE) == "oscuro" else self.TEAL,
             activebackground=login_input_bg, activeforeground=der_fg,
-            font=("Segoe UI", 8, "bold"), bd=0, cursor="hand2", relief="flat", padx=10,
+            font=("Segoe UI", 9, "bold"), bd=0, cursor="hand2", relief="flat", padx=12,
         )
         btn_mostrar.pack(side="right")
 
         var_recordar = tk.BooleanVar(value=bool(ultimo_usuario))
-        tk.Checkbutton(
+        chk_recordar = tk.Checkbutton(
             form_box, text="Recordar mi usuario en este equipo", variable=var_recordar,
             bg=self.WHITE, fg=der_fg, activebackground=self.WHITE, activeforeground=der_fg,
-            selectcolor=login_input_bg, font=("Segoe UI", 9), bd=0, highlightthickness=0, cursor="hand2",
-        ).pack(anchor="w", pady=(6, 2))
+            selectcolor=login_input_bg, font=("Segoe UI", 10), bd=0, highlightthickness=0, cursor="hand2",
+        )
+        chk_recordar.pack(anchor="w", pady=(8, 2))
 
-        lbl_caps = tk.Label(form_box, text="", bg=self.WHITE, fg="#EAB308" if self.modo_oscuro else "#A16207", font=("Segoe UI", 9, "bold"))
+        lbl_caps = tk.Label(form_box, text="", bg=self.WHITE, fg="#EAB308" if self.modo_oscuro else "#A16207", font=("Segoe UI", 10, "bold"))
         lbl_caps.pack(anchor="w")
-        lbl_error = tk.Label(form_box, text="", bg=self.WHITE, fg=self.RED, font=("Segoe UI", 9, "bold"), wraplength=370, justify="left")
-        lbl_error.pack(anchor="w", pady=(2, 12))
+        lbl_error = tk.Label(form_box, text="", bg=self.WHITE, fg=self.RED, font=("Segoe UI", 10, "bold"), wraplength=440, justify="left")
+        lbl_error.pack(anchor="w", pady=(2, 14))
+
+        self._form_box_login = form_box
+        self._lbl_bienvenida = lbl_bienvenida
+        self._lbl_sublogin = lbl_sublogin
+        self._lbl_usuario_login = lbl_usuario
+        self._lbl_clave_login = lbl_clave
+        self._marco_usuario = marco_usuario
+        self._marco_clave = marco_clave
+        self._ico_usuario = ico_usuario
+        self._ico_clave = ico_clave
+        self._entry_usuario = usuario
+        self._entry_clave = clave
+        self._btn_mostrar = btn_mostrar
+        self._chk_recordar = chk_recordar
+        self._lbl_caps = lbl_caps
+        self._lbl_error_login = lbl_error
 
         def revisar_mayusculas(event=None):
             try:
@@ -2383,15 +3023,53 @@ class PanelDireccion:
                     mostrar_error(f"Usuario o contraseña incorrectos. Intentos restantes: {restantes}.", clave)
 
         btn_ingresar = self.boton(form_box, "Ingresar al sistema  →", entrar, self.PURPLE, texto_legible_sobre(self.PURPLE), False)
-        btn_ingresar.configure(font=("Segoe UI", 10, "bold"))
-        btn_ingresar.pack(fill="x", ipady=6)
+        btn_ingresar.configure(font=("Segoe UI", 12, "bold"))
+        btn_ingresar.pack(fill="x", ipady=10)
+        self._btn_ingresar = btn_ingresar
 
-        tk.Frame(form_box, bg=self.BORDER, height=1).pack(fill="x", pady=(20, 10))
-        tk.Label(
+        sep_login = tk.Frame(form_box, bg=self.BORDER, height=1)
+        sep_login.pack(fill="x", pady=(22, 12))
+        lbl_olvido = tk.Label(
             form_box,
             text="¿Olvidaste tu contraseña? Solicítala a la Dirección escolar.",
-            bg=self.WHITE, fg=self.MUTED, font=("Segoe UI", 8),
-        ).pack(anchor="w")
+            bg=self.WHITE, fg=self.MUTED, font=("Segoe UI", 9),
+        )
+        lbl_olvido.pack(anchor="w")
+        self._sep_login = sep_login
+        self._lbl_olvido = lbl_olvido
+
+        def _ajustar_card_login(event=None):
+            if not card.winfo_exists():
+                return
+            ancho_panel = max(panel_der.winfo_width(), 1)
+            # Entre 420 y 560 px, ~72% del panel derecho
+            ancho = max(420, min(560, int(ancho_panel * 0.72)))
+            if self._card_login_ancho == ancho:
+                return
+            self._card_login_ancho = ancho
+            card.place_configure(width=ancho)
+            wrap = max(280, ancho - 90)
+            lbl_sublogin.configure(wraplength=wrap)
+            lbl_error.configure(wraplength=wrap)
+
+        try:
+            sw = max(self.root.winfo_width(), self.root.winfo_screenwidth())
+        except tk.TclError:
+            sw = 1280
+        ancho0 = max(420, min(560, int(sw * 0.70 * 0.72)))
+        self._card_login_ancho = None
+        card.place_configure(width=ancho0)
+        self._card_login_ancho = ancho0
+        wrap0 = max(280, ancho0 - 90)
+        lbl_sublogin.configure(wraplength=wrap0)
+        lbl_error.configure(wraplength=wrap0)
+
+        self._card_login = card
+        self._panel_der_login = panel_der
+        self._ajustar_card_login_fn = _ajustar_card_login
+        panel_der.bind("<Configure>", _ajustar_card_login, add="+")
+        self._mostrar_shell(shell)
+        # No liberar resize aquí: se libera al revelar la ventana (evita brinco al abrir)
 
         usuario.bind("<Return>", lambda e: clave.focus_set())
         clave.bind("<Return>", entrar)
@@ -2494,12 +3172,120 @@ class PanelDireccion:
         y = self.root.winfo_rooty() + (self.root.winfo_height() - win.winfo_height()) // 2
         win.geometry(f"+{max(0, x)}+{max(0, y)}")
 
+    def _actualizar_reloj_login(self):
+        lbl = getattr(self, "lbl_reloj_login", None)
+        if lbl is None:
+            self._reloj_login_job = None
+            return
+        try:
+            if not lbl.winfo_exists():
+                self._reloj_login_job = None
+                return
+            lbl.configure(text=datetime.now().strftime("%H:%M:%S"))
+            self._reloj_login_job = self.root.after(1000, self._actualizar_reloj_login)
+        except tk.TclError:
+            self._reloj_login_job = None
+
+    def _refrescar_barra_login(self):
+        """Fuerza colores legibles de la barra superior tras cambiar tema."""
+        fg_btn = texto_legible_sobre(self.WHITE)
+        try:
+            if getattr(self, "_panel_der_login", None) and self._panel_der_login.winfo_exists():
+                self._panel_der_login.configure(bg=self.BG)
+            if getattr(self, "_top_der_login", None) and self._top_der_login.winfo_exists():
+                self._top_der_login.configure(bg=self.BG)
+            if getattr(self, "_btn_tema", None) and self._btn_tema.winfo_exists():
+                self._btn_tema.configure(
+                    text=("☀ Modo claro" if self.modo_oscuro else "☾ Modo oscuro"),
+                    bg=self.WHITE,
+                    fg=fg_btn,
+                    activebackground=self.DARK,
+                    activeforeground=self.TEXT_NAV,
+                )
+            if getattr(self, "_btn_servidor", None) and self._btn_servidor.winfo_exists():
+                self._btn_servidor.configure(
+                    bg=self.WHITE,
+                    fg=fg_btn,
+                    activebackground=self.DARK,
+                    activeforeground=self.TEXT_NAV,
+                )
+            lbl = getattr(self, "_lbl_estado_srv", None)
+            if lbl is not None and lbl.winfo_exists():
+                lbl.configure(bg=self.BG)
+                txt = str(lbl.cget("text") or "")
+                if "en línea" in txt:
+                    lbl.configure(fg="#4ADE80" if self.modo_oscuro else "#16A34A")
+                elif "Sin conexión" in txt:
+                    lbl.configure(fg=self.RED)
+                else:
+                    lbl.configure(fg=self.MUTED)
+        except tk.TclError:
+            pass
+
+    def _refrescar_formulario_login(self):
+        """Ajusta textos/campos de la tarjeta (Bienvenido, checkbox, etc.) tras cambio de tema."""
+        fg = texto_legible_sobre(self.WHITE)
+        fg_mostrar = self.TEAL if _color_claro_o_oscuro(self.WHITE) == "claro" else self.PURPLE
+        fg_caps = "#EAB308" if self.modo_oscuro else "#A16207"
+        try:
+            if getattr(self, "_card_login", None) and self._card_login.winfo_exists():
+                self._card_login.configure(bg=self.WHITE, highlightbackground=self.BORDER)
+            if getattr(self, "_franja_card_login", None) and self._franja_card_login.winfo_exists():
+                self._franja_card_login.configure(bg=self.PURPLE)
+            if getattr(self, "_form_box_login", None) and self._form_box_login.winfo_exists():
+                self._form_box_login.configure(bg=self.WHITE)
+            for attr, kw in (
+                ("_lbl_bienvenida", {"bg": self.WHITE, "fg": fg}),
+                ("_lbl_sublogin", {"bg": self.WHITE, "fg": self.MUTED}),
+                ("_lbl_usuario_login", {"bg": self.WHITE, "fg": self.MUTED}),
+                ("_lbl_clave_login", {"bg": self.WHITE, "fg": self.MUTED}),
+                ("_lbl_caps", {"bg": self.WHITE, "fg": fg_caps}),
+                ("_lbl_error_login", {"bg": self.WHITE, "fg": self.RED}),
+                ("_lbl_olvido", {"bg": self.WHITE, "fg": self.MUTED}),
+                ("_sep_login", {"bg": self.BORDER}),
+            ):
+                w = getattr(self, attr, None)
+                if w is not None and w.winfo_exists():
+                    w.configure(**kw)
+            for marco_attr, ico_attr, entry_attr in (
+                ("_marco_usuario", "_ico_usuario", "_entry_usuario"),
+                ("_marco_clave", "_ico_clave", "_entry_clave"),
+            ):
+                marco = getattr(self, marco_attr, None)
+                if marco is not None and marco.winfo_exists():
+                    marco.configure(bg=self.WHITE, highlightbackground=self.BORDER)
+                ico = getattr(self, ico_attr, None)
+                if ico is not None and ico.winfo_exists():
+                    ico.configure(bg=self.WHITE, fg=self.MUTED)
+                entrada = getattr(self, entry_attr, None)
+                if entrada is not None and entrada.winfo_exists():
+                    entrada.configure(bg=self.WHITE, fg=fg, insertbackground=fg)
+            btn_m = getattr(self, "_btn_mostrar", None)
+            if btn_m is not None and btn_m.winfo_exists():
+                btn_m.configure(
+                    bg=self.WHITE, fg=fg_mostrar,
+                    activebackground=self.WHITE, activeforeground=fg,
+                )
+            chk = getattr(self, "_chk_recordar", None)
+            if chk is not None and chk.winfo_exists():
+                chk.configure(
+                    bg=self.WHITE, fg=fg,
+                    activebackground=self.WHITE, activeforeground=fg,
+                    selectcolor=self.WHITE,
+                )
+            btn_i = getattr(self, "_btn_ingresar", None)
+            if btn_i is not None and btn_i.winfo_exists():
+                btn_i.configure(
+                    bg=self.PURPLE, fg=texto_legible_sobre(self.PURPLE),
+                    activebackground=self.DARK, activeforeground=self.TEXT_NAV,
+                )
+        except tk.TclError:
+            pass
+
     def cambiar_tema_login(self):
-        self.modo_oscuro = not self.modo_oscuro
-        self.colores_personalizados = None
-        self.actualizar_colores()
-        self.configurar_estilos()
-        self.pantalla_login()
+        _aplicar_cambio_tema_sin_reconstruir(self)
+        self._refrescar_barra_login()
+        self._refrescar_formulario_login()
 
     def cerrar_sesion(self):
         if messagebox.askyesno("Cerrar sesión", "¿Deseas salir al inicio de sesión?"):
@@ -2522,11 +3308,14 @@ class PanelDireccion:
                     continue
                 activa = self.pagina == label
                 fila.configure(bg=self.DARK if activa else self.NAVY)
-                marca.configure(bg=self.GOLD if activa else self.NAVY)
+                marca.configure(bg=self.GOLD if activa else self.NAVY, width=5 if activa else 3)
                 btn.configure(
                     text=self._texto_nav(icon, label, conteos),
                     bg=self.DARK if activa else self.NAVY,
-                    font=("Segoe UI", 9, "bold" if activa else "normal"),
+                    fg=self.TEXT_NAV,
+                    activebackground=self.DARK,
+                    activeforeground=self.TEXT_NAV,
+                    font=("Segoe UI", 10, "bold" if activa else "normal"),
                 )
             except tk.TclError:
                 pass
@@ -2543,16 +3332,19 @@ class PanelDireccion:
             btn.configure(
                 bg=self.PURPLE if es_act else self.BG,
                 fg=texto_legible_sobre(self.PURPLE) if es_act else texto_legible_sobre(self.BG),
+                activebackground=self.DARK,
+                activeforeground=self.TEXT_NAV,
             )
 
     def crear_panel(self, pagina="Inicio"):
         self.pagina = pagina
+        self._suspender_resize = True
+        self.root.configure(bg=self.BG)
         self.configurar_estilos()
-        self.limpiar_raiz()
-        maximizar_ventana(self.root)
 
-        menu_width = 64 if self.compacto else 210
-        self.menu = tk.Frame(self.root, bg=self.NAVY, width=menu_width)
+        shell = tk.Frame(self.root, bg=self.BG)
+        menu_width = 72 if self.compacto else 240
+        self.menu = tk.Frame(shell, bg=self.NAVY, width=menu_width)
         self.menu.pack(side="left", fill="y")
         self.menu.pack_propagate(False)
 
@@ -2562,20 +3354,20 @@ class PanelDireccion:
                 text="PN",
                 bg=self.PURPLE,
                 fg=texto_legible_sobre(self.PURPLE),
-                font=("Segoe UI", 10, "bold"),
-                pady=8,
-            ).pack(fill="x", padx=8, pady=12)
+                font=("Segoe UI", 12, "bold"),
+                pady=10,
+            ).pack(fill="x", padx=8, pady=14)
         else:
-            brand = tk.Frame(self.menu, bg=self.NAVY, padx=14, pady=16)
+            brand = tk.Frame(self.menu, bg=self.NAVY, padx=16, pady=16)
             brand.pack(fill="x")
-            tk.Label(brand, text="PRIMARIA", bg=self.NAVY, fg=azul_claro_menu(self.NAVY, "acento"), font=("Segoe UI", 8, "bold")).pack(anchor="w")
-            tk.Label(brand, text="Nezahualcóyotl", bg=self.NAVY, fg=self.TEXT_NAV, font=("Segoe UI", 13, "bold")).pack(anchor="w")
-            tk.Label(brand, text="Rol: Dirección Escolar", bg=self.NAVY, fg=azul_claro_menu(self.NAVY, "suave"), font=("Segoe UI", 8)).pack(anchor="w", pady=(4, 0))
+            tk.Label(brand, text="PRIMARIA", bg=self.NAVY, fg=azul_claro_menu(self.NAVY, "acento"), font=("Segoe UI", 9, "bold")).pack(anchor="w")
+            tk.Label(brand, text="Nezahualcóyotl", bg=self.NAVY, fg=self.TEXT_NAV, font=("Segoe UI", 14, "bold")).pack(anchor="w")
+            tk.Label(brand, text="Rol: Dirección Escolar", bg=self.NAVY, fg=azul_claro_menu(self.NAVY, "suave"), font=("Segoe UI", 9)).pack(anchor="w", pady=(4, 0))
 
-        tk.Frame(self.menu, bg=self.DARK, height=1).pack(fill="x", padx=12, pady=(0, 8))
+        tk.Frame(self.menu, bg=self.DARK, height=1).pack(fill="x", padx=14, pady=(0, 10))
 
         if not self.compacto:
-            tk.Label(self.menu, text="SECCIONES", bg=self.NAVY, fg=azul_claro_menu(self.NAVY, "acento"), font=("Segoe UI", 7, "bold")).pack(anchor="w", padx=14, pady=(2, 4))
+            tk.Label(self.menu, text="SECCIONES", bg=self.NAVY, fg=azul_claro_menu(self.NAVY, "acento"), font=("Segoe UI", 8, "bold")).pack(anchor="w", padx=18, pady=(2, 6))
 
         nav = [
             ("⌂", "Inicio"),
@@ -2598,8 +3390,8 @@ class PanelDireccion:
         for icon, label in nav:
             activa = self.pagina == label
             fila_nav = tk.Frame(self.menu, bg=self.DARK if activa else self.NAVY)
-            fila_nav.pack(fill="x", padx=8, pady=1)
-            marca = tk.Frame(fila_nav, bg=self.GOLD if activa else self.NAVY, width=3)
+            fila_nav.pack(fill="x", padx=10, pady=2)
+            marca = tk.Frame(fila_nav, bg=self.GOLD if activa else self.NAVY, width=5 if activa else 3)
             marca.pack(side="left", fill="y")
             txt = self._texto_nav(icon, label, conteos_nav)
             btn_nav = tk.Button(
@@ -2610,10 +3402,10 @@ class PanelDireccion:
                 fg=self.TEXT_NAV,
                 activebackground=self.DARK,
                 activeforeground=self.TEXT_NAV,
-                font=("Segoe UI", 9, "bold" if activa else "normal"),
+                font=("Segoe UI", 10, "bold" if activa else "normal"),
                 bd=0,
-                padx=8,
-                pady=6,
+                padx=12,
+                pady=9,
                 anchor="w" if not self.compacto else "center",
                 cursor="hand2",
                 relief="flat",
@@ -2622,24 +3414,41 @@ class PanelDireccion:
             self._items_menu[label] = (fila_nav, marca, btn_nav, icon)
 
         tk.Frame(self.menu, bg=self.NAVY).pack(fill="both", expand=True)
-        tk.Frame(self.menu, bg=self.DARK, height=1).pack(fill="x", padx=10, pady=(0, 6))
-        self.boton(
+        tk.Frame(self.menu, bg=self.DARK, height=1).pack(fill="x", padx=12, pady=(0, 8))
+        if not self.compacto:
+            tk.Label(
+                self.menu,
+                text="CUENTA",
+                bg=self.NAVY,
+                fg=azul_claro_menu(self.NAVY, "acento"),
+                font=("Segoe UI", 8, "bold"),
+            ).pack(anchor="w", padx=18, pady=(0, 4))
+        btn_salir = self.boton(
             self.menu,
-            "⇦" if self.compacto else "Cerrar sesión",
+            "⏻" if self.compacto else "⏻  Cerrar sesión",
             self.cerrar_sesion,
-            self.DARK,
-            self.TEXT_NAV,
-            True,
-        ).pack(fill="x", padx=8, pady=(0, 10))
+            self.RED,
+            "#FFFFFF",
+            False,
+        )
+        btn_salir.configure(
+            font=("Segoe UI", 10 if self.compacto else 11, "bold"),
+            activebackground=self.RED_DARK,
+            activeforeground="#FFFFFF",
+            pady=10,
+        )
+        btn_salir.pack(fill="x", padx=10, pady=(0, 14))
+        self._btn_cerrar_sesion = btn_salir
 
-        right_col = tk.Frame(self.root, bg=self.BG)
-        right_col.pack(side="left", fill="both", expand=True)
+        main_col = tk.Frame(shell, bg=self.BG)
+        main_col.pack(side="left", fill="both", expand=True)
 
-        top = tk.Frame(right_col, bg=self.WHITE, padx=18, pady=10, highlightbackground=self.BORDER, highlightthickness=1)
+        top = tk.Frame(main_col, bg=self.WHITE, padx=18, pady=10, highlightbackground=self.BORDER, highlightthickness=1)
         top.pack(fill="x")
 
         btn_tema_txt = "Modo Oscuro" if not self.modo_oscuro else "Modo Claro"
-        self.boton(top, btn_tema_txt, self.cambiar_tema, self.BG, texto_legible_sobre(self.BG), True).pack(side="right", padx=(8, 0))
+        self._btn_tema = self.boton(top, btn_tema_txt, self.cambiar_tema, self.BG, texto_legible_sobre(self.BG), True)
+        self._btn_tema.pack(side="right", padx=(8, 0))
         crear_barra_campanas_semaforo(self, top, grupos_filtro=None).pack(side="right", padx=(0, 8))
         tk.Label(top, text=date.today().strftime("%d/%m/%Y"), bg=self.WHITE, fg=self.MUTED, font=("Segoe UI", 9, "bold")).pack(side="right", padx=8)
 
@@ -2648,7 +3457,7 @@ class PanelDireccion:
         self.lbl_top_sub = tk.Label(top, text="Resumen general de la actividad escolar", bg=self.WHITE, fg=self.MUTED, font=("Segoe UI", 8))
         self.lbl_top_sub.pack(anchor="w")
 
-        quick_bar = tk.Frame(right_col, bg=self.WHITE, padx=18, pady=6, highlightbackground=self.BORDER, highlightthickness=1)
+        quick_bar = tk.Frame(main_col, bg=self.WHITE, padx=18, pady=6, highlightbackground=self.BORDER, highlightthickness=1)
         quick_bar.pack(fill="x")
         tk.Label(quick_bar, text="Rápido:", bg=self.WHITE, fg=self.MUTED, font=("Segoe UI", 8, "bold")).pack(side="left", padx=(0, 8))
         self._botones_rapidos = {}
@@ -2672,7 +3481,7 @@ class PanelDireccion:
             btn_q.pack(side="left", padx=(0, 6))
             self._botones_rapidos[q_dest] = btn_q
 
-        area = tk.Frame(right_col, bg=self.BG)
+        area = tk.Frame(main_col, bg=self.BG)
         area.pack(fill="both", expand=True)
         self.canvas = tk.Canvas(area, bg=self.BG, highlightthickness=0)
         scroll = ttk.Scrollbar(area, orient="vertical", command=self.canvas.yview)
@@ -2683,7 +3492,11 @@ class PanelDireccion:
         self.window_id = self.canvas.create_window((0, 0), window=self.contenido, anchor="nw")
         self.contenido.bind("<Configure>", lambda e: self.canvas.configure(scrollregion=self.canvas.bbox("all")))
         self.canvas.bind("<Configure>", lambda e: self.canvas.itemconfigure(self.window_id, width=e.width))
+        self._tactil_rueda_lista = False
         self.mostrar(pagina)
+        self._mostrar_shell(shell)
+        self.root.after_idle(lambda: setattr(self, "_suspender_resize", False))
+        self.root.after_idle(lambda: _habilitar_soporte_tactil(self))
 
     def titulo(self, texto, subtitulo="Resumen general de la actividad escolar"):
         if hasattr(self, "lbl_top_seccion") and self.lbl_top_seccion.winfo_exists():
@@ -2704,72 +3517,125 @@ class PanelDireccion:
         outer.body = inner
         return outer
 
-    def tarjeta(self, parent, nombre, valor, detalle, color, comando=None):
+    def tarjeta(self, parent, nombre, valor, detalle, color, comando=None, icono="●", progreso=None):
+        """KPI moderno: tint suave, chip de icono, cifra en acento y barra de ritmo."""
+        curs = "hand2" if comando else ""
+        soft = _mezclar_hex(self.WHITE, color, 0.14 if not self.modo_oscuro else 0.22)
+        soft_hover = _mezclar_hex(self.WHITE, color, 0.24 if not self.modo_oscuro else 0.34)
+        track = _mezclar_hex(soft, color, 0.18)
+        fg_main = texto_legible_sobre(soft)
+        chip_fg = texto_legible_sobre(color)
+
         card = tk.Frame(
             parent,
-            bg=self.WHITE,
-            highlightbackground=color,
+            bg=soft,
+            highlightbackground=_mezclar_hex(color, self.BORDER, 0.45),
             highlightcolor=color,
-            highlightthickness=2,
-            cursor="hand2" if comando else "",
+            highlightthickness=1,
+            cursor=curs,
         )
-        tk.Frame(card, bg=color, width=4).pack(side="left", fill="y")
-        body = tk.Frame(card, bg=self.WHITE, padx=12, pady=10, cursor="hand2" if comando else "")
-        body.pack(side="left", fill="both", expand=True)
-        fg_card = texto_legible_sobre(self.WHITE)
+        tk.Frame(card, bg=color, height=4).pack(fill="x")
+        body = tk.Frame(card, bg=soft, padx=14, pady=12, cursor=curs)
+        body.pack(fill="both", expand=True)
+
+        head = tk.Frame(body, bg=soft, cursor=curs)
+        head.pack(fill="x")
+        chip = tk.Label(
+            head,
+            text=icono,
+            bg=color,
+            fg=chip_fg,
+            font=("Segoe UI", 11, "bold"),
+            width=3,
+            pady=4,
+            cursor=curs,
+        )
+        chip.pack(side="left")
+        titulos = tk.Frame(head, bg=soft, cursor=curs)
+        titulos.pack(side="left", fill="x", expand=True, padx=(10, 0))
         lbl_nom = tk.Label(
-            body,
+            titulos,
             text=nombre.upper(),
-            bg=self.WHITE,
-            fg=self.MUTED,
-            font=("Segoe UI", 7, "bold"),
-            wraplength=150,
-            justify="left",
-            cursor="hand2" if comando else "",
+            bg=soft,
+            fg=color,
+            font=("Segoe UI", 8, "bold"),
+            anchor="w",
+            cursor=curs,
         )
         lbl_nom.pack(anchor="w")
+        lbl_det = tk.Label(
+            titulos,
+            text=detalle,
+            bg=soft,
+            fg=self.MUTED,
+            font=("Segoe UI", 8),
+            anchor="w",
+            wraplength=170,
+            justify="left",
+            cursor=curs,
+        )
+        lbl_det.pack(anchor="w", pady=(1, 0))
+
         lbl_val = tk.Label(
             body,
             text=str(valor),
-            bg=self.WHITE,
-            fg=fg_card,
-            font=("Segoe UI", 19, "bold"),
-            cursor="hand2" if comando else "",
+            bg=soft,
+            fg=color,
+            font=("Segoe UI", 28, "bold"),
+            anchor="w",
+            cursor=curs,
         )
-        lbl_val.pack(anchor="w", pady=(2, 2))
-        lbl_det = tk.Label(
-            body,
-            text=detalle,
-            bg=self.WHITE,
+        lbl_val.pack(anchor="w", pady=(10, 6))
+
+        ratio = 0.0
+        if progreso is not None:
+            try:
+                ratio = max(0.0, min(1.0, float(progreso)))
+            except (TypeError, ValueError):
+                ratio = 0.0
+        barbg = tk.Frame(body, bg=track, height=6, cursor=curs)
+        barbg.pack(fill="x")
+        barbg.pack_propagate(False)
+        bar = tk.Frame(barbg, bg=color, height=6, cursor=curs)
+        bar.place(relx=0, rely=0, relheight=1, relwidth=max(ratio, 0.04 if str(valor) not in ("0", "0.0") else 0.0))
+
+        pie = tk.Frame(body, bg=soft, cursor=curs)
+        pie.pack(fill="x", pady=(10, 0))
+        lbl_cta = tk.Label(
+            pie,
+            text="Ver detalle  →" if comando else "Indicador del día",
+            bg=soft,
+            fg=color if comando else self.MUTED,
+            font=("Segoe UI", 8, "bold"),
+            anchor="w",
+            cursor=curs,
+        )
+        lbl_cta.pack(side="left")
+        lbl_pct = tk.Label(
+            pie,
+            text=f"{int(round(ratio * 100))}%" if progreso is not None else "",
+            bg=soft,
             fg=self.MUTED,
-            font=("Segoe UI", 8),
-            wraplength=160,
-            justify="left",
-            cursor="hand2" if comando else "",
+            font=("Segoe UI", 8, "bold"),
+            anchor="e",
+            cursor=curs,
         )
-        lbl_det.pack(anchor="w")
+        lbl_pct.pack(side="right")
 
         if comando:
-            hover_bg = self.LAVENDER
-            hover_fg = texto_legible_sobre(hover_bg)
-            normal_fg = fg_card
-            widgets_clic = [card, body, lbl_nom, lbl_val, lbl_det]
-            for w in widgets_clic:
+            superficies = [card, body, head, titulos, pie, lbl_nom, lbl_det, lbl_val, lbl_cta, lbl_pct]
+            for w in superficies:
                 w.bind("<Button-1>", lambda e, fn=comando: fn())
                 w.bind(
                     "<Enter>",
-                    lambda e, ws=widgets_clic, hb=hover_bg, hf=hover_fg: [
-                        [x.configure(bg=hb) for x in ws],
-                        lbl_val.configure(fg=hf),
-                    ],
+                    lambda e, ws=superficies, hb=soft_hover: [x.configure(bg=hb) for x in ws],
                 )
                 w.bind(
                     "<Leave>",
-                    lambda e, ws=widgets_clic, nb=self.WHITE, nf=normal_fg: [
-                        [x.configure(bg=nb) for x in ws],
-                        lbl_val.configure(fg=nf),
-                    ],
+                    lambda e, ws=superficies, nb=soft: [x.configure(bg=nb) for x in ws],
                 )
+            for w in (chip, barbg, bar):
+                w.bind("<Button-1>", lambda e, fn=comando: fn())
         return card
 
     def abrir_vista_kpi(self, filtro_kpi):
@@ -2892,6 +3758,11 @@ class PanelDireccion:
         rutas.get(pagina, self.pagina_inicio)()
         self._refrescar_menu_lateral()
         self._asegurar_polling_alertas()
+        item = (getattr(self, "_items_menu", None) or {}).get(pagina)
+        if item:
+            _animar_marca_menu(self, item[1])
+        _animar_entrada_contenido(self)
+        self.root.after_idle(lambda: _habilitar_soporte_tactil(self))
 
     def pagina_registro_docentes(self):
         sec_form = self.seccion(self.contenido, "Registrar nuevo docente y asignar contraseña")
@@ -2899,9 +3770,7 @@ class PanelDireccion:
         box_f = sec_form.body
         fg_main = texto_legible_sobre(self.WHITE)
 
-        grupos_existentes = [g[1] for g in self.obtener_grupos()]
-        if not grupos_existentes:
-            grupos_existentes = ["1° A"]
+        grupos_existentes = list(GRADOS_ESCOLARES)
 
         grid_f = tk.Frame(box_f, bg=self.WHITE)
         grid_f.pack(fill="x")
@@ -2939,7 +3808,7 @@ class PanelDireccion:
         ent_nombre.grid(row=1, column=1, sticky="ew", ipady=6, padx=6)
 
         tk.Label(grid_f, text="Grupo asignado", bg=self.WHITE, fg=fg_main, font=("Segoe UI", 8, "bold")).grid(row=0, column=2, sticky="w", padx=6)
-        combo_grupo = ttk.Combobox(grid_f, values=grupos_existentes, font=("Segoe UI", 9))
+        combo_grupo = ttk.Combobox(grid_f, values=grupos_existentes, state="readonly", font=("Segoe UI", 9))
         combo_grupo.set(grupos_existentes[0])
         combo_grupo.grid(row=1, column=2, sticky="ew", padx=6)
 
@@ -2987,10 +3856,10 @@ class PanelDireccion:
         def guardar_docente():
             usr = " ".join(ent_usuario.get().strip().split())
             nom = " ".join(ent_nombre.get().strip().split())
-            grp = combo_grupo.get().strip()
+            grp = _normalizar_a_grado(combo_grupo.get().strip())
             pwd = ent_clave.get().strip()
             if not usr or not nom or not grp or not pwd:
-                messagebox.showwarning("Campos incompletos", "Completa usuario, nombre, grupo y contraseña.")
+                messagebox.showwarning("Campos incompletos", "Completa usuario, nombre, grupo (1°–6°) y contraseña.")
                 return
             if len(pwd) < 4:
                 messagebox.showwarning("Contraseña corta", "La contraseña debe tener al menos 4 caracteres.")
@@ -3222,18 +4091,21 @@ class PanelDireccion:
 
         wrap = tk.Frame(self.contenido, bg=self.BG)
         wrap.pack(fill="x", padx=14)
+        pct_asist = (presentes / total) if total else 0.0
+        base_alerta = max(total, 1)
         values = [
-            ("Alumnos", total, "Expedientes registrados", self.PURPLE, lambda: self.abrir_vista_kpi("Alumnos")),
-            ("Presentes", presentes, f"{presentes / total * 100:.1f}% hoy" if total else "Sin registros", self.GOLD, lambda: self.abrir_vista_kpi("Presentes")),
-            ("Retardos", retardos, "Registrados hoy", self.TEAL, lambda: self.abrir_vista_kpi("Retardos")),
-            ("Faltas", faltas, "Registradas hoy", self.RED, lambda: self.abrir_vista_kpi("Faltas")),
-            ("Incidencias", incidencias, "Casos pendientes", self.RED_DARK, lambda: self.abrir_vista_kpi("Incidencias")),
-            ("Justificantes", pendientes, "Por validar", self.PURPLE, lambda: self.abrir_vista_kpi("Justificantes")),
+            ("Alumnos", total, "Expedientes registrados", self.PURPLE, lambda: self.abrir_vista_kpi("Alumnos"), "👥", 1.0 if total else 0.0),
+            ("Presentes", presentes, f"{pct_asist * 100:.1f}% de asistencia hoy" if total else "Sin registros hoy", self.GOLD, lambda: self.abrir_vista_kpi("Presentes"), "✓", pct_asist),
+            ("Retardos", retardos, "Registrados hoy", self.TEAL, lambda: self.abrir_vista_kpi("Retardos"), "⏱", min(retardos / base_alerta, 1.0)),
+            ("Faltas", faltas, "Registradas hoy", self.RED, lambda: self.abrir_vista_kpi("Faltas"), "!", min(faltas / base_alerta, 1.0)),
+            ("Incidencias", incidencias, "Casos pendientes", self.RED_DARK, lambda: self.abrir_vista_kpi("Incidencias"), "⚠", min(incidencias / max(base_alerta * 0.2, 1), 1.0)),
+            ("Justificantes", pendientes, "Por validar", self.DARK, lambda: self.abrir_vista_kpi("Justificantes"), "📄", min(pendientes / max(base_alerta * 0.2, 1), 1.0)),
         ]
-        for i, val in enumerate(values):
-            card = self.tarjeta(wrap, *val)
-            card.grid(row=i // 3, column=i % 3, sticky="nsew", padx=4, pady=4)
+        for i, (nombre, valor, detalle, color, comando, icono, progreso) in enumerate(values):
+            card = self.tarjeta(wrap, nombre, valor, detalle, color, comando, icono=icono, progreso=progreso)
+            card.grid(row=i // 3, column=i % 3, sticky="nsew", padx=5, pady=5)
             wrap.grid_columnconfigure(i % 3, weight=1, uniform="cards")
+            wrap.grid_rowconfigure(i // 3, weight=1)
 
         bottom = tk.Frame(self.contenido, bg=self.BG)
         bottom.pack(fill="both", expand=True, padx=18, pady=8)
@@ -3348,7 +4220,12 @@ class PanelDireccion:
                 FROM grupos g
                 LEFT JOIN alumnos a ON a.grupo = g.grupo
                 GROUP BY g.id, g.grupo, g.docente, g.alumnos
-                ORDER BY g.id ASC
+                ORDER BY
+                  CASE
+                    WHEN g.grupo REGEXP '^[0-9]+' THEN CAST(g.grupo AS UNSIGNED)
+                    ELSE 99
+                  END,
+                  g.id ASC
                 """,
                 (UMBRAL_FALTAS,),
             )
@@ -3378,12 +4255,22 @@ class PanelDireccion:
             ).pack(anchor="w")
             return
 
+        # Una sola pestaña por grado (1°…6°); ignora nombres viejos con letra
+        vistos_grado = set()
         for idx_doc, (grupo_nombre, docente, alumnos_meta, retardos_g, faltas_g, alertas_g) in enumerate(filas, start=1):
+            grado = _normalizar_a_grado(grupo_nombre) or grupo_nombre
+            if grado in vistos_grado:
+                continue
+            vistos_grado.add(grado)
             pestana_grupo = tk.Frame(notebook, bg=self.BG, padx=12, pady=12)
-            notebook.add(pestana_grupo, text=f"{grupo_nombre} (docente {idx_doc})")
-            self._datos_grupos_pestanas[f"{grupo_nombre} (docente {idx_doc})"] = (grupo_nombre, docente)
+            notebook.add(pestana_grupo, text=grado)
+            self._datos_grupos_pestanas[notebook.tabs()[-1]] = (grado, docente)
+            grupo_nombre = grado
 
-            alumnos_del_grupo = [a for a in todos_alumnos if a[2] == grupo_nombre]
+            alumnos_del_grupo = [
+                a for a in todos_alumnos
+                if (_normalizar_a_grado(a[2]) or a[2]) == grado
+            ]
             total_al = len(alumnos_del_grupo)
 
             stats_row = tk.Frame(pestana_grupo, bg=self.BG)
@@ -3475,8 +4362,9 @@ class PanelDireccion:
             ).pack(side="left")
 
     def alta_alumno_individual(self, grupo_predefinido=None):
-        grupos_disp = [g[1] for g in self.obtener_grupos()] or ["1° A"]
-        grupo_ini = grupo_predefinido if grupo_predefinido in grupos_disp else grupos_disp[0]
+        grupos_disp = list(GRADOS_ESCOLARES)
+        pre = _normalizar_a_grado(grupo_predefinido) if grupo_predefinido else None
+        grupo_ini = pre if pre in grupos_disp else grupos_disp[0]
         datos = self.formulario_modal(
             "Dar de alta alumno",
             [
@@ -3489,9 +4377,12 @@ class PanelDireccion:
         if not datos:
             return
         nombre_al = datos["Nombre completo del alumno"]
-        grupo_al = datos["Grupo"]
+        grupo_al = _normalizar_a_grado(datos["Grupo"])
         tutor_al = datos["Nombre del tutor/a"]
         tel_al = datos["Número de teléfono"]
+        if not grupo_al:
+            messagebox.showwarning("Grado inválido", "El grupo debe ser 1°, 2°, 3°, 4°, 5° o 6°.")
+            return
 
         db = None
         cur = None
@@ -3526,7 +4417,7 @@ class PanelDireccion:
             return
         vals = tabla.item(tabla.selection()[0], "values")
         alumno_id = int(vals[0])
-        grupos_disp = [g[1] for g in self.obtener_grupos()] or [vals[2]]
+        grupos_disp = list(GRADOS_ESCOLARES)
         tutor_act = "" if vals[3] == "—" else vals[3]
         tel_act = "" if vals[4] == "—" else vals[4]
         datos = self.formulario_modal(
@@ -3740,7 +4631,7 @@ class PanelDireccion:
                 "Carga masiva de alumnos",
                 "Importa múltiples alumnos en lote incluyendo tutor/a y teléfono.",
                 ["nombre", "grupo", "tutor", "telefono", "retardos", "faltas"],
-                [["Isac Herrera Luz", "5° A", "María Luz", "5512345690", "0", "0"]],
+                [["Isac Herrera Luz", "5°", "María Luz", "5512345690", "0", "0"]],
                 procesar,
             )
 
@@ -3748,11 +4639,15 @@ class PanelDireccion:
         datos = self.formulario_modal(
             "Agregar grupo",
             [
-                ("Nombre del grupo", "", None),
+                ("Nombre del grupo", "1°", list(GRADOS_ESCOLARES)),
                 ("Nombre del docente", "", None),
             ],
         )
         if not datos:
+            return
+        grado = _normalizar_a_grado(datos["Nombre del grupo"])
+        if not grado:
+            messagebox.showwarning("Grado inválido", "El grupo debe ser 1°, 2°, 3°, 4°, 5° o 6°.")
             return
         db = None
         cur = None
@@ -3761,12 +4656,12 @@ class PanelDireccion:
             cur = db.cursor()
             cur.execute(
                 "INSERT INTO grupos (grupo, docente, alumnos) VALUES (%s, %s, 0)",
-                (datos["Nombre del grupo"], datos["Nombre del docente"]),
+                (grado, datos["Nombre del docente"]),
             )
             db.commit()
             self.mostrar("Grupos y Docentes")
         except IntegrityError:
-            messagebox.showwarning("Grupo existente", "Ese grupo ya está registrado.")
+            messagebox.showwarning("Grupo existente", f"El grado {grado} ya está registrado.")
         except MySQLError as e:
             messagebox.showerror("Error MySQL", str(e))
         finally:
@@ -3778,15 +4673,15 @@ class PanelDireccion:
         if not nb or not nb.tabs() or not datos_pestanas:
             messagebox.showwarning("Sin grupos", "No hay ningún grupo disponible para editar.")
             return
-        pestana_actual = nb.tab(nb.select(), "text")
-        if pestana_actual not in datos_pestanas:
+        pestana_id = nb.select()
+        if pestana_id not in datos_pestanas:
             messagebox.showwarning("Selecciona", "Selecciona la pestaña del grupo que deseas editar.")
             return
-        grupo_original, docente_actual = datos_pestanas[pestana_actual]
+        grupo_original, docente_actual = datos_pestanas[pestana_id]
         datos = self.formulario_modal(
             "Editar grupo",
             [
-                ("Nombre del grupo", grupo_original, None),
+                ("Nombre del grupo", grupo_original, list(GRADOS_ESCOLARES)),
                 ("Nombre del docente", docente_actual, None),
             ],
         )
@@ -3797,7 +4692,10 @@ class PanelDireccion:
         try:
             db = self.conectar(incluir_bd=True)
             cur = db.cursor()
-            nuevo_grupo = datos["Nombre del grupo"].strip()
+            nuevo_grupo = _normalizar_a_grado(datos["Nombre del grupo"])
+            if not nuevo_grupo:
+                messagebox.showwarning("Grado inválido", "El grupo debe ser 1°, 2°, 3°, 4°, 5° o 6°.")
+                return
             nuevo_docente = datos["Nombre del docente"].strip()
             cur.execute(
                 "UPDATE grupos SET grupo=%s, docente=%s WHERE grupo=%s",
@@ -3828,10 +4726,10 @@ class PanelDireccion:
         if not nb or not nb.tabs() or not datos_pestanas:
             messagebox.showwarning("Sin grupos", "No hay ningún grupo disponible para eliminar.")
             return
-        pestana_actual = nb.tab(nb.select(), "text")
-        if pestana_actual not in datos_pestanas:
+        pestana_id = nb.select()
+        if pestana_id not in datos_pestanas:
             return
-        grupo_sel, _ = datos_pestanas[pestana_actual]
+        grupo_sel, _ = datos_pestanas[pestana_id]
         db = None
         cur = None
         try:
@@ -5690,10 +6588,10 @@ class PanelDocente:
         self.root.title(f"Primaria Nezahualcóyotl | Panel Docente - {self.usuario_login} ({docente_nombre}){etiqueta_grupo}")
         self.root.minsize(320, 480)
         self.root.configure(bg=self.BG)
-        maximizar_ventana(self.root)
         self.pagina = "Inicio"
         self.compacto = False
         self._resize_job = None
+        self._suspender_resize = False
         inicializar_base_datos_principal()
         self.obtener_grupos_docente()
         self.configurar_estilos()
@@ -5725,11 +6623,35 @@ class PanelDocente:
         self.TEXT_SOFT = texto_legible_sobre(self.WHITE, "#F8FAFC", "#0F172A")
 
     def cambiar_tema(self):
-        self.modo_oscuro = not self.modo_oscuro
-        self.colores_personalizados = None
-        self.actualizar_colores()
-        self.configurar_estilos()
-        self.crear_panel(self.pagina)
+        _aplicar_cambio_tema_sin_reconstruir(self)
+        btn = getattr(self, "_btn_tema", None)
+        if btn is not None:
+            try:
+                btn.configure(
+                    text=("Modo Claro" if self.modo_oscuro else "Modo Oscuro"),
+                    bg=self.BG,
+                    fg=texto_legible_sobre(self.BG),
+                    activebackground=self.DARK,
+                    activeforeground=self.TEXT_NAV,
+                )
+            except tk.TclError:
+                pass
+        if hasattr(self, "_refrescar_barra_rapida"):
+            self._refrescar_barra_rapida()
+        lbl = getattr(self, "lbl_top_seccion", None)
+        if lbl is not None:
+            try:
+                if lbl.winfo_exists():
+                    lbl.configure(bg=self.WHITE, fg=texto_legible_sobre(self.WHITE))
+            except tk.TclError:
+                pass
+        lbl_sub = getattr(self, "lbl_top_sub", None)
+        if lbl_sub is not None:
+            try:
+                if lbl_sub.winfo_exists():
+                    lbl_sub.configure(bg=self.WHITE, fg=self.MUTED)
+            except tk.TclError:
+                pass
 
     def conectar(self, incluir_bd=True):
         return conectar_mysql(incluir_bd=incluir_bd)
@@ -5778,7 +6700,7 @@ class PanelDocente:
             background=bg_tabla,
             foreground=fg_tabla,
             fieldbackground=bg_tabla,
-            rowheight=34,
+            rowheight=40,
             borderwidth=0,
             font=("Segoe UI", 9),
         )
@@ -5787,7 +6709,7 @@ class PanelDocente:
             background=header_bg,
             foreground=header_fg,
             font=("Segoe UI", 9, "bold"),
-            padding=(8, 8),
+            padding=(8, 10),
             relief="flat",
         )
         s.map(
@@ -5797,7 +6719,7 @@ class PanelDocente:
         )
         s.configure(
             "TCombobox",
-            padding=6,
+            padding=8,
             font=("Segoe UI", 9),
             fieldbackground=bg_tabla,
             background=header_bg,
@@ -5810,6 +6732,22 @@ class PanelDocente:
             foreground=[("readonly", fg_tabla)],
             selectbackground=[("readonly", self.PURPLE)],
             selectforeground=[("readonly", texto_legible_sobre(self.PURPLE))],
+        )
+        s.configure(
+            "Vertical.TScrollbar",
+            background=self.DARK,
+            troughcolor=self.BG,
+            borderwidth=0,
+            arrowsize=16,
+            width=14,
+        )
+        s.configure(
+            "Horizontal.TScrollbar",
+            background=self.DARK,
+            troughcolor=self.BG,
+            borderwidth=0,
+            arrowsize=16,
+            width=14,
         )
         self.root.option_add("*TCombobox*Listbox.background", bg_tabla)
         self.root.option_add("*TCombobox*Listbox.foreground", fg_tabla)
@@ -5827,10 +6765,10 @@ class PanelDocente:
             fg=texto_col,
             activebackground=self.DARK,
             activeforeground=self.TEXT_NAV,
-            font=("Segoe UI", 8 if compacto else 9, "bold"),
+            font=("Segoe UI", 9 if compacto else 10, "bold"),
             bd=0,
-            padx=11,
-            pady=6 if compacto else 8,
+            padx=14,
+            pady=9 if compacto else 11,
             cursor="hand2",
             wraplength=220,
             relief="flat",
@@ -5907,11 +6845,47 @@ class PanelDocente:
         ventana.wait_window()
         return resultado["valores"]
 
+    def _cancelar_reloj_login(self):
+        job = getattr(self, "_reloj_login_job", None)
+        if job is not None:
+            try:
+                self.root.after_cancel(job)
+            except Exception:
+                pass
+            self._reloj_login_job = None
+
     def limpiar_raiz(self):
-        for w in self.root.winfo_children():
-            w.destroy()
+        self._cancelar_reloj_login()
+        for w in list(self.root.winfo_children()):
+            try:
+                w.destroy()
+            except tk.TclError:
+                pass
+
+    def _mostrar_shell(self, shell):
+        self.root.configure(bg=self.BG)
+        self._cancelar_reloj_login()
+        shell.place(relx=0, rely=0, relwidth=1, relheight=1)
+        try:
+            shell.lift()
+        except tk.TclError:
+            pass
+        self.root.update_idletasks()
+        for w in list(self.root.winfo_children()):
+            if w is shell:
+                continue
+            try:
+                w.destroy()
+            except tk.TclError:
+                pass
+        try:
+            shell.lift()
+        except tk.TclError:
+            pass
 
     def detectar_tamano(self, event):
+        if getattr(self, "_suspender_resize", False):
+            return
         if event.widget is not self.root:
             return
         compacto = event.width < 930
@@ -5919,9 +6893,11 @@ class PanelDocente:
             self.compacto = compacto
             if self._resize_job:
                 self.root.after_cancel(self._resize_job)
-            self._resize_job = self.root.after(100, self.reconstruir_panel)
+            self._resize_job = self.root.after(180, self.reconstruir_panel)
 
     def reconstruir_panel(self):
+        if getattr(self, "_suspender_resize", False):
+            return
         if not hasattr(self, "contenido") or not self.contenido.winfo_exists():
             return
         pagina = self.pagina
@@ -5949,11 +6925,14 @@ class PanelDocente:
                     continue
                 activa = self.pagina == label
                 fila.configure(bg=self.DARK if activa else self.NAVY)
-                marca.configure(bg=self.GOLD if activa else self.NAVY)
+                marca.configure(bg=self.GOLD if activa else self.NAVY, width=5 if activa else 3)
                 btn.configure(
                     text=self._texto_nav(icon, label, conteos),
                     bg=self.DARK if activa else self.NAVY,
-                    font=("Segoe UI", 9, "bold" if activa else "normal"),
+                    fg=self.TEXT_NAV,
+                    activebackground=self.DARK,
+                    activeforeground=self.TEXT_NAV,
+                    font=("Segoe UI", 10, "bold" if activa else "normal"),
                 )
             except tk.TclError:
                 pass
@@ -5970,17 +6949,20 @@ class PanelDocente:
             btn.configure(
                 bg=self.PURPLE if es_act else self.BG,
                 fg=texto_legible_sobre(self.PURPLE) if es_act else texto_legible_sobre(self.BG),
+                activebackground=self.DARK,
+                activeforeground=self.TEXT_NAV,
             )
 
     def crear_panel(self, pagina="Inicio"):
         self.pagina = pagina
+        self._suspender_resize = True
+        self.root.configure(bg=self.BG)
         self.configurar_estilos()
-        self.limpiar_raiz()
-        maximizar_ventana(self.root)
 
+        shell = tk.Frame(self.root, bg=self.BG)
         grupo_actual = self.grupos[0] if self.grupos else "Sin grupo"
-        menu_width = 64 if self.compacto else 210
-        self.menu = tk.Frame(self.root, bg=self.NAVY, width=menu_width)
+        menu_width = 72 if self.compacto else 240
+        self.menu = tk.Frame(shell, bg=self.NAVY, width=menu_width)
         self.menu.pack(side="left", fill="y")
         self.menu.pack_propagate(False)
 
@@ -5990,17 +6972,17 @@ class PanelDocente:
                 text="PN",
                 bg=self.PURPLE,
                 fg=texto_legible_sobre(self.PURPLE),
-                font=("Segoe UI", 10, "bold"),
-                pady=8,
-            ).pack(fill="x", padx=8, pady=12)
+                font=("Segoe UI", 12, "bold"),
+                pady=10,
+            ).pack(fill="x", padx=8, pady=14)
         else:
-            brand = tk.Frame(self.menu, bg=self.NAVY, padx=14, pady=16)
+            brand = tk.Frame(self.menu, bg=self.NAVY, padx=16, pady=16)
             brand.pack(fill="x")
-            tk.Label(brand, text="PRIMARIA", bg=self.NAVY, fg=azul_claro_menu(self.NAVY, "acento"), font=("Segoe UI", 8, "bold")).pack(anchor="w")
-            tk.Label(brand, text="Nezahualcóyotl", bg=self.NAVY, fg=self.TEXT_NAV, font=("Segoe UI", 13, "bold")).pack(anchor="w")
-            tk.Label(brand, text=f"{self.usuario_login} · {self.docente_nombre} ({grupo_actual})", bg=self.NAVY, fg=azul_claro_menu(self.NAVY, "suave"), font=("Segoe UI", 8), wraplength=180, justify="left").pack(anchor="w", pady=(4, 0))
+            tk.Label(brand, text="PRIMARIA", bg=self.NAVY, fg=azul_claro_menu(self.NAVY, "acento"), font=("Segoe UI", 9, "bold")).pack(anchor="w")
+            tk.Label(brand, text="Nezahualcóyotl", bg=self.NAVY, fg=self.TEXT_NAV, font=("Segoe UI", 14, "bold")).pack(anchor="w")
+            tk.Label(brand, text=f"{self.usuario_login} · {self.docente_nombre} ({grupo_actual})", bg=self.NAVY, fg=azul_claro_menu(self.NAVY, "suave"), font=("Segoe UI", 9), wraplength=200, justify="left").pack(anchor="w", pady=(4, 0))
 
-        tk.Frame(self.menu, bg=self.DARK, height=1).pack(fill="x", padx=12, pady=(0, 8))
+        tk.Frame(self.menu, bg=self.DARK, height=1).pack(fill="x", padx=14, pady=(0, 10))
 
         nav = [
             ("⌂", "Inicio"),
@@ -6021,8 +7003,8 @@ class PanelDocente:
         for icon, label in nav:
             activa = self.pagina == label
             fila_nav = tk.Frame(self.menu, bg=self.DARK if activa else self.NAVY)
-            fila_nav.pack(fill="x", padx=8, pady=1)
-            marca = tk.Frame(fila_nav, bg=self.GOLD if activa else self.NAVY, width=3)
+            fila_nav.pack(fill="x", padx=10, pady=2)
+            marca = tk.Frame(fila_nav, bg=self.GOLD if activa else self.NAVY, width=5 if activa else 3)
             marca.pack(side="left", fill="y")
             txt = self._texto_nav(icon, label, conteos_nav)
             btn_nav = tk.Button(
@@ -6033,10 +7015,10 @@ class PanelDocente:
                 fg=self.TEXT_NAV,
                 activebackground=self.DARK,
                 activeforeground=self.TEXT_NAV,
-                font=("Segoe UI", 9, "bold" if activa else "normal"),
+                font=("Segoe UI", 10, "bold" if activa else "normal"),
                 bd=0,
-                padx=8,
-                pady=6,
+                padx=12,
+                pady=9,
                 anchor="w" if not self.compacto else "center",
                 cursor="hand2",
                 relief="flat",
@@ -6045,24 +7027,41 @@ class PanelDocente:
             self._items_menu[label] = (fila_nav, marca, btn_nav, icon)
 
         tk.Frame(self.menu, bg=self.NAVY).pack(fill="both", expand=True)
-        tk.Frame(self.menu, bg=self.DARK, height=1).pack(fill="x", padx=10, pady=(0, 6))
-        self.boton(
+        tk.Frame(self.menu, bg=self.DARK, height=1).pack(fill="x", padx=12, pady=(0, 8))
+        if not self.compacto:
+            tk.Label(
+                self.menu,
+                text="CUENTA",
+                bg=self.NAVY,
+                fg=azul_claro_menu(self.NAVY, "acento"),
+                font=("Segoe UI", 8, "bold"),
+            ).pack(anchor="w", padx=18, pady=(0, 4))
+        btn_salir = self.boton(
             self.menu,
-            "⇦" if self.compacto else "Cerrar sesión",
+            "⏻" if self.compacto else "⏻  Cerrar sesión",
             self.cerrar_sesion,
-            self.DARK,
-            self.TEXT_NAV,
-            True,
-        ).pack(fill="x", padx=8, pady=(0, 10))
+            self.RED,
+            "#FFFFFF",
+            False,
+        )
+        btn_salir.configure(
+            font=("Segoe UI", 10 if self.compacto else 11, "bold"),
+            activebackground=self.RED_DARK,
+            activeforeground="#FFFFFF",
+            pady=10,
+        )
+        btn_salir.pack(fill="x", padx=10, pady=(0, 14))
+        self._btn_cerrar_sesion = btn_salir
 
-        right_col = tk.Frame(self.root, bg=self.BG)
-        right_col.pack(side="left", fill="both", expand=True)
+        main_col = tk.Frame(shell, bg=self.BG)
+        main_col.pack(side="left", fill="both", expand=True)
 
-        top = tk.Frame(right_col, bg=self.WHITE, padx=18, pady=10, highlightbackground=self.BORDER, highlightthickness=1)
+        top = tk.Frame(main_col, bg=self.WHITE, padx=18, pady=10, highlightbackground=self.BORDER, highlightthickness=1)
         top.pack(fill="x")
 
         btn_tema_txt = "Modo Oscuro" if not self.modo_oscuro else "Modo Claro"
-        self.boton(top, btn_tema_txt, self.cambiar_tema, self.BG, texto_legible_sobre(self.BG), True).pack(side="right", padx=(8, 0))
+        self._btn_tema = self.boton(top, btn_tema_txt, self.cambiar_tema, self.BG, texto_legible_sobre(self.BG), True)
+        self._btn_tema.pack(side="right", padx=(8, 0))
         crear_barra_campanas_semaforo(self, top, grupos_filtro=self.grupos).pack(side="right", padx=(0, 8))
         tk.Label(top, text=date.today().strftime("%d/%m/%Y"), bg=self.WHITE, fg=self.MUTED, font=("Segoe UI", 9, "bold")).pack(side="right", padx=8)
 
@@ -6077,7 +7076,7 @@ class PanelDocente:
         )
         self.lbl_top_sub.pack(anchor="w")
 
-        quick_bar = tk.Frame(right_col, bg=self.WHITE, padx=18, pady=6, highlightbackground=self.BORDER, highlightthickness=1)
+        quick_bar = tk.Frame(main_col, bg=self.WHITE, padx=18, pady=6, highlightbackground=self.BORDER, highlightthickness=1)
         quick_bar.pack(fill="x")
         tk.Label(quick_bar, text="Rápido:", bg=self.WHITE, fg=self.MUTED, font=("Segoe UI", 8, "bold")).pack(side="left", padx=(0, 8))
         self._botones_rapidos = {}
@@ -6100,7 +7099,7 @@ class PanelDocente:
             btn_q.pack(side="left", padx=(0, 6))
             self._botones_rapidos[q_dest] = btn_q
 
-        area = tk.Frame(right_col, bg=self.BG)
+        area = tk.Frame(main_col, bg=self.BG)
         area.pack(fill="both", expand=True)
         self.canvas = tk.Canvas(area, bg=self.BG, highlightthickness=0)
         scroll = ttk.Scrollbar(area, orient="vertical", command=self.canvas.yview)
@@ -6111,7 +7110,11 @@ class PanelDocente:
         self.window_id = self.canvas.create_window((0, 0), window=self.contenido, anchor="nw")
         self.contenido.bind("<Configure>", lambda e: self.canvas.configure(scrollregion=self.canvas.bbox("all")))
         self.canvas.bind("<Configure>", lambda e: self.canvas.itemconfigure(self.window_id, width=e.width))
+        self._tactil_rueda_lista = False
         self.mostrar(pagina)
+        self._mostrar_shell(shell)
+        self.root.after_idle(lambda: setattr(self, "_suspender_resize", False))
+        self.root.after_idle(lambda: _habilitar_soporte_tactil(self))
 
     def titulo(self, texto, subtitulo="Gestión exclusiva de tu grupo asignado"):
         if hasattr(self, "lbl_top_seccion") and self.lbl_top_seccion.winfo_exists():
@@ -6192,6 +7195,11 @@ class PanelDocente:
         }
         rutas.get(pagina, self.pagina_inicio_docente)()
         self._refrescar_menu_lateral()
+        item = (getattr(self, "_items_menu", None) or {}).get(pagina)
+        if item:
+            _animar_marca_menu(self, item[1])
+        _animar_entrada_contenido(self)
+        self.root.after_idle(lambda: _habilitar_soporte_tactil(self))
 
     def obtener_alumnos_docente(self):
         db = None
@@ -7837,5 +8845,37 @@ class PanelDocente:
 
 if __name__ == "__main__":
     ventana = tk.Tk()
+    # Oculta por completo hasta que el login esté armado (sin flash al abrir)
+    ventana.withdraw()
+    try:
+        ventana.attributes("-alpha", 0.0)
+    except tk.TclError:
+        pass
+    ventana.configure(bg=TEMAS["claro"]["BG"])
     app = PanelDireccion(ventana)
+
+    def _revelar_ventana():
+        maximizar_ventana(ventana)
+        ventana.update_idletasks()
+        # Ajusta la tarjeta al tamaño final ya maximizado (un solo paso)
+        ajustar = getattr(app, "_ajustar_card_login_fn", None)
+        if callable(ajustar):
+            try:
+                ajustar()
+            except Exception:
+                pass
+        ventana.update_idletasks()
+        try:
+            ventana.attributes("-alpha", 1.0)
+        except tk.TclError:
+            pass
+        ventana.deiconify()
+        ventana.lift()
+        try:
+            ventana.focus_force()
+        except tk.TclError:
+            pass
+        app._suspender_resize = False
+
+    ventana.after(1, _revelar_ventana)
     ventana.mainloop()
