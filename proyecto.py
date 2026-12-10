@@ -2393,6 +2393,474 @@ def abrir_modal_carga_masiva(parent_app, titulo, descripcion, columnas_csv, ejem
     parent_app.boton(pie, "Importar registros", ejecutar, gold, "#FFFFFF", True).pack(side="right")
 
 
+# ----------------------------------------------------------
+# Exportación e impresión en PDF con plantillas (sin librerías externas)
+# ----------------------------------------------------------
+_TXT_ANCHOS = (
+    "278 278 355 556 556 889 667 191 333 333 389 584 278 333 278 278 "
+    "556 556 556 556 556 556 556 556 556 556 278 278 584 584 584 556 1015 "
+    "667 667 722 722 667 611 778 722 278 500 667 556 833 722 778 667 778 722 667 611 722 667 944 667 667 611 "
+    "278 278 278 469 556 333 "
+    "556 556 500 556 556 278 556 556 222 222 500 222 833 556 556 556 556 333 500 278 556 500 722 500 500 500 "
+    "334 260 334 584"
+)
+_ANCHOS_HELV = [int(v) for v in _TXT_ANCHOS.split()]  # caracteres 32..126
+
+PLANTILLAS_PDF = {
+    "general": {
+        "color": "#1E3A8A",
+        "firmas": ["Nombre y firma del responsable", "Vo. Bo. Dirección escolar"],
+        "nota": "",
+    },
+    "asistencia": {
+        "color": "#15803D",
+        "firmas": ["Nombre y firma del docente", "Vo. Bo. Dirección escolar"],
+        "nota": "A = Asistencia · F = Falta · R = Retardo · J = Justificante. Regla institucional: 3 retardos equivalen a 1 falta.",
+    },
+    "alumnos": {
+        "color": "#1E3A8A",
+        "firmas": ["Nombre y firma del docente", "Vo. Bo. Dirección escolar"],
+        "nota": "Lista oficial de alumnos con acumulado de retardos y faltas del ciclo escolar en curso.",
+    },
+    "incidencias": {
+        "color": "#B91C1C",
+        "firmas": ["Docente que reporta", "Dirección escolar", "Madre, padre o tutor/a (enterado/a)"],
+        "nota": "Reporte de incidencias de conducta registradas en el Sistema de Alerta Temprana.",
+    },
+    "justificantes": {
+        "color": "#0369A1",
+        "firmas": ["Nombre y firma del docente", "Dirección escolar"],
+        "nota": "Relación de justificantes recibidos y su estado de validación.",
+    },
+    "comunicados": {
+        "color": "#1E3A8A",
+        "firmas": ["Dirección escolar"],
+        "nota": "",
+    },
+    "calendario": {
+        "color": "#0F766E",
+        "firmas": ["Dirección escolar"],
+        "nota": "Calendario de actividades escolares: juntas, suspensiones y eventos.",
+    },
+    "mensajes": {
+        "color": "#1E3A8A",
+        "firmas": ["Nombre y firma del docente", "Dirección escolar"],
+        "nota": "",
+    },
+    "alertas": {
+        "color": "#B91C1C",
+        "firmas": ["Dirección escolar"],
+        "nota": "Alumnos que alcanzaron el umbral de 3 faltas o 3 retardos.",
+    },
+}
+
+
+def _ancho_texto_pdf(texto, tam, negrita=False):
+    total = 0
+    for ch in str(texto):
+        o = ord(ch)
+        if o < 32 or o > 126:
+            base = unicodedata.normalize("NFD", ch)[:1]
+            o = ord(base) if base else 63
+        total += _ANCHOS_HELV[o - 32] if 32 <= o <= 126 else 556
+    return total * tam / 1000.0 * (1.06 if negrita else 1.0)
+
+
+def _partir_texto_pdf(texto, tam, ancho_max, negrita=False):
+    """Divide un texto en líneas que caben en ancho_max."""
+    lineas = []
+    for parrafo in str(texto if texto is not None else "").replace("\r", "").split("\n"):
+        actual = ""
+        for palabra in parrafo.split(" "):
+            candidata = palabra if not actual else actual + " " + palabra
+            if _ancho_texto_pdf(candidata, tam, negrita) <= ancho_max:
+                actual = candidata
+                continue
+            if actual:
+                lineas.append(actual)
+                actual = ""
+            while _ancho_texto_pdf(palabra, tam, negrita) > ancho_max and len(palabra) > 1:
+                corte = len(palabra) - 1
+                while corte > 1 and _ancho_texto_pdf(palabra[:corte], tam, negrita) > ancho_max:
+                    corte -= 1
+                lineas.append(palabra[:corte])
+                palabra = palabra[corte:]
+            actual = palabra
+        lineas.append(actual)
+    return lineas or [""]
+
+
+def _rgb_pdf(color):
+    try:
+        c = color.lstrip("#")
+        return " ".join(f"{int(c[i:i + 2], 16) / 255:.3f}" for i in (0, 2, 4))
+    except (ValueError, AttributeError):
+        return "0 0 0"
+
+
+class _PdfDoc:
+    def __init__(self, ancho, alto):
+        self.w = ancho
+        self.h = alto
+        self.paginas = []
+        self.ops = None
+
+    def nueva_pagina(self):
+        self.ops = []
+        self.paginas.append(self.ops)
+
+    @staticmethod
+    def _esc(texto):
+        s = str(texto).replace("●", "•")
+        b = s.encode("cp1252", "replace").decode("latin-1")
+        return b.replace("\\", "\\\\").replace("(", "\\(").replace(")", "\\)")
+
+    def rect(self, x, y_top, w, h, relleno=None, borde=None, grosor=0.5):
+        y = self.h - y_top - h
+        if relleno:
+            self.ops.append(f"{_rgb_pdf(relleno)} rg {x:.2f} {y:.2f} {w:.2f} {h:.2f} re f")
+        if borde:
+            self.ops.append(f"{_rgb_pdf(borde)} RG {grosor} w {x:.2f} {y:.2f} {w:.2f} {h:.2f} re S")
+
+    def linea(self, x1, y1_top, x2, y2_top, color="#000000", grosor=0.5):
+        self.ops.append(
+            f"{_rgb_pdf(color)} RG {grosor} w {x1:.2f} {self.h - y1_top:.2f} m {x2:.2f} {self.h - y2_top:.2f} l S"
+        )
+
+    def texto(self, x, y_top, s, tam=10, negrita=False, cursiva=False, color="#000000"):
+        fuente = "F2" if negrita else ("F3" if cursiva else "F1")
+        self.ops.append(
+            f"BT /{fuente} {tam} Tf {_rgb_pdf(color)} rg {x:.2f} {self.h - y_top:.2f} Td ({self._esc(s)}) Tj ET"
+        )
+
+    def texto_der(self, x_der, y_top, s, tam=10, negrita=False, cursiva=False, color="#000000"):
+        self.texto(x_der - _ancho_texto_pdf(s, tam, negrita), y_top, s, tam, negrita, cursiva, color)
+
+    def texto_centro(self, x_centro, y_top, s, tam=10, negrita=False, cursiva=False, color="#000000"):
+        self.texto(x_centro - _ancho_texto_pdf(s, tam, negrita) / 2.0, y_top, s, tam, negrita, cursiva, color)
+
+    def guardar(self, ruta):
+        n = len(self.paginas)
+        objetos = []
+        objetos.append(b"<< /Type /Catalog /Pages 2 0 R >>")
+        kids = " ".join(f"{6 + 2 * i} 0 R" for i in range(n))
+        objetos.append(f"<< /Type /Pages /Kids [{kids}] /Count {n} >>".encode("ascii"))
+        for base in ("Helvetica", "Helvetica-Bold", "Helvetica-Oblique"):
+            objetos.append(
+                f"<< /Type /Font /Subtype /Type1 /BaseFont /{base} /Encoding /WinAnsiEncoding >>".encode("ascii")
+            )
+        for i, ops in enumerate(self.paginas):
+            flujo = "\n".join(ops).encode("latin-1", "replace")
+            objetos.append(
+                (
+                    f"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 {self.w:.0f} {self.h:.0f}] "
+                    f"/Contents {7 + 2 * i} 0 R /Resources << /Font << /F1 3 0 R /F2 4 0 R /F3 5 0 R >> >> >>"
+                ).encode("ascii")
+            )
+            objetos.append(b"<< /Length " + str(len(flujo)).encode("ascii") + b" >>\nstream\n" + flujo + b"\nendstream")
+        salida = bytearray(b"%PDF-1.4\n")
+        offsets = []
+        for idx, cuerpo in enumerate(objetos, start=1):
+            offsets.append(len(salida))
+            salida += f"{idx} 0 obj\n".encode("ascii") + cuerpo + b"\nendobj\n"
+        xref = len(salida)
+        salida += f"xref\n0 {len(objetos) + 1}\n".encode("ascii") + b"0000000000 65535 f \n"
+        for off in offsets:
+            salida += f"{off:010d} 00000 n \n".encode("ascii")
+        salida += f"trailer << /Size {len(objetos) + 1} /Root 1 0 R >>\nstartxref\n{xref}\n%%EOF\n".encode("ascii")
+        Path(ruta).write_bytes(bytes(salida))
+
+
+def generar_pdf(
+    ruta,
+    titulo,
+    columnas,
+    filas,
+    plantilla="general",
+    subtitulo="",
+    cabecera=None,
+    parrafos=None,
+    resumen=None,
+    pesos=None,
+    orientacion=None,
+    firmas=None,
+    emitido_por="",
+):
+    """Genera un PDF con el formato de la plantilla indicada.
+
+    columnas: lista de encabezados (puede ir vacía si solo hay párrafos).
+    filas: lista de listas/tuplas. cabecera: [(etiqueta, valor)]. resumen: [(etiqueta, valor)].
+    """
+    cfg = PLANTILLAS_PDF.get(plantilla, PLANTILLAS_PDF["general"])
+    color = cfg["color"]
+    columnas = [str(c) for c in (columnas or [])]
+    filas = [[("" if v is None else str(v)) for v in f] for f in (filas or [])]
+    firmas = firmas if firmas is not None else cfg["firmas"]
+    if orientacion is None:
+        orientacion = "horizontal" if len(columnas) > 6 else "vertical"
+    ancho, alto = (792, 612) if orientacion == "horizontal" else (612, 792)
+    mi = 40
+    util = ancho - 2 * mi
+    pie_y = alto - 46
+    ahora = datetime.now()
+
+    doc = _PdfDoc(ancho, alto)
+
+    def encabezado(primera):
+        doc.nueva_pagina()
+        doc.rect(0, 0, ancho, 56, relleno=color)
+        doc.rect(0, 56, ancho, 3, relleno="#C9A227")
+        doc.texto(mi, 26, "PRIMARIA NEZAHUALCÓYOTL", 15, negrita=True, color="#FFFFFF")
+        doc.texto(mi, 42, "Sistema de Alerta Temprana", 9, color="#E2E8F0")
+        doc.texto_der(ancho - mi, 26, titulo.upper() if not primera else "DOCUMENTO OFICIAL", 8, negrita=True, color="#FFFFFF")
+        doc.texto_der(ancho - mi, 42, f"Emitido: {ahora:%d/%m/%Y %H:%M}", 8, color="#E2E8F0")
+        y = 82
+        if primera:
+            doc.texto(mi, y, titulo, 15, negrita=True, color="#0F172A")
+            y += 16
+            if subtitulo:
+                for ln in _partir_texto_pdf(subtitulo, 9.5, util):
+                    doc.texto(mi, y, ln, 9.5, cursiva=True, color="#475569")
+                    y += 12
+            y += 4
+            if cabecera:
+                col_w = util / 2.0
+                filas_cab = [cabecera[i:i + 2] for i in range(0, len(cabecera), 2)]
+                alto_cab = len(filas_cab) * 16 + 12
+                doc.rect(mi, y, util, alto_cab, relleno="#F1F5F9", borde="#CBD5E1")
+                doc.rect(mi, y, 4, alto_cab, relleno=color)
+                yy = y + 17
+                for par in filas_cab:
+                    for j, (k, v) in enumerate(par):
+                        x0 = mi + 14 + j * col_w
+                        doc.texto(x0, yy, f"{k}:", 9, negrita=True, color="#334155")
+                        doc.texto(x0 + _ancho_texto_pdf(f"{k}: ", 9, True) + 2, yy, str(v), 9, color="#0F172A")
+                    yy += 16
+                y += alto_cab + 10
+            if cfg.get("nota"):
+                for ln in _partir_texto_pdf(cfg["nota"], 8, util):
+                    doc.texto(mi, y, ln, 8, cursiva=True, color="#64748B")
+                    y += 10
+                y += 4
+        else:
+            doc.texto(mi, y, f"{titulo} (continuación)", 10, negrita=True, color="#334155")
+            y += 14
+        return y
+
+    y = encabezado(True)
+
+    if parrafos:
+        for p in parrafos:
+            for ln in _partir_texto_pdf(p, 10.5, util):
+                if y > pie_y - 40:
+                    y = encabezado(False)
+                doc.texto(mi, y, ln, 10.5, color="#0F172A")
+                y += 14
+            y += 6
+
+    if columnas:
+        tam = 8.5 if len(columnas) <= 8 else 7.5
+        if pesos and len(pesos) == len(columnas):
+            pes = [float(p) for p in pesos]
+        else:
+            pes = []
+            for i, c in enumerate(columnas):
+                mx = max([len(c)] + [len(f[i]) if i < len(f) else 0 for f in filas[:80]])
+                pes.append(float(max(6, min(mx, 38))))
+        factor = (util - 10) / sum(pes)
+        anchos = [p * factor for p in pes]
+        pad = 4
+        x_cols = [mi]
+        for a in anchos[:-1]:
+            x_cols.append(x_cols[-1] + a)
+
+        def cab_tabla(yy):
+            doc.rect(mi, yy, util, 20, relleno=color)
+            for i, c in enumerate(columnas):
+                lineas = _partir_texto_pdf(c, tam, anchos[i] - 2 * pad, True)
+                doc.texto(x_cols[i] + pad, yy + 13, lineas[0], tam, negrita=True, color="#FFFFFF")
+            return yy + 20
+
+        y = cab_tabla(y)
+        if not filas:
+            doc.rect(mi, y, util, 24, relleno="#F8FAFC", borde="#CBD5E1")
+            doc.texto_centro(mi + util / 2, y + 15, "Sin registros para mostrar", 9, cursiva=True, color="#64748B")
+            y += 24
+        for n_fila, fila in enumerate(filas):
+            celdas = []
+            for i in range(len(columnas)):
+                texto = fila[i] if i < len(fila) else ""
+                celdas.append(_partir_texto_pdf(texto, tam, anchos[i] - 2 * pad))
+            n_lin = max(len(c) for c in celdas)
+            alto_fila = n_lin * (tam + 2.5) + 7
+            if y + alto_fila > pie_y - 8:
+                y = encabezado(False)
+                y = cab_tabla(y)
+            fondo = "#F8FAFC" if n_fila % 2 == 0 else "#FFFFFF"
+            doc.rect(mi, y, util, alto_fila, relleno=fondo)
+            doc.linea(mi, y + alto_fila, mi + util, y + alto_fila, "#E2E8F0", 0.4)
+            for i, lineas in enumerate(celdas):
+                yy = y + tam + 3
+                est = fila[i].lstrip("● ").strip() if i < len(fila) else ""
+                col_txt = "#0F172A"
+                if est == "Falta" or est == "Rechazado":
+                    col_txt = "#B91C1C"
+                elif est == "Retardo" or est == "Pendiente":
+                    col_txt = "#A16207"
+                elif est in ("Presente", "Validado"):
+                    col_txt = "#15803D"
+                for ln in lineas:
+                    doc.texto(x_cols[i] + pad, yy, ln, tam, color=col_txt)
+                    yy += tam + 2.5
+            y += alto_fila
+        doc.linea(mi, y, mi + util, y, color, 1)
+        y += 10
+        doc.texto(mi, y + 4, f"Total de registros: {len(filas)}", 8.5, negrita=True, color="#334155")
+        y += 16
+
+    if resumen:
+        y += 4
+        if y + 22 > pie_y:
+            y = encabezado(False)
+        x = mi
+        for k, v in resumen:
+            texto = f"{k}: {v}"
+            w_chip = _ancho_texto_pdf(texto, 8.5, True) + 16
+            if x + w_chip > mi + util:
+                x = mi
+                y += 24
+                if y + 22 > pie_y:
+                    y = encabezado(False)
+            doc.rect(x, y, w_chip, 18, relleno="#F1F5F9", borde="#CBD5E1")
+            doc.texto(x + 8, y + 12, texto, 8.5, negrita=True, color="#0F172A")
+            x += w_chip + 8
+        y += 30
+
+    if firmas:
+        if y + 90 > pie_y:
+            y = encabezado(False)
+        y = max(y + 36, min(pie_y - 56, y + 60))
+        n = len(firmas)
+        ancho_f = util / n
+        for i, f in enumerate(firmas):
+            xc = mi + ancho_f * i + ancho_f / 2
+            doc.linea(xc - ancho_f / 2 + 14, y, xc + ancho_f / 2 - 14, y, "#0F172A", 0.8)
+            for k, ln in enumerate(_partir_texto_pdf(f, 8.5, ancho_f - 24)):
+                doc.texto_centro(xc, y + 12 + k * 10, ln, 8.5, color="#334155")
+
+    total = len(doc.paginas)
+    for i, ops in enumerate(doc.paginas, start=1):
+        doc.ops = ops
+        doc.linea(mi, pie_y + 8, ancho - mi, pie_y + 8, "#CBD5E1", 0.6)
+        pie = "Primaria Nezahualcóyotl · Sistema de Alerta Temprana"
+        if emitido_por:
+            pie += f" · Emitido por {emitido_por}"
+        doc.texto(mi, pie_y + 22, pie, 7.5, color="#64748B")
+        doc.texto_der(ancho - mi, pie_y + 22, f"Página {i} de {total}", 7.5, negrita=True, color="#334155")
+    doc.guardar(ruta)
+
+
+def abrir_pdf(ruta):
+    try:
+        if sys.platform.startswith("win"):
+            os.startfile(ruta)
+        elif sys.platform == "darwin":
+            import subprocess
+            subprocess.Popen(["open", ruta])
+        else:
+            import subprocess
+            subprocess.Popen(["xdg-open", ruta])
+        return True
+    except Exception as e:
+        messagebox.showerror("No se pudo abrir el PDF", str(e))
+        return False
+
+
+def imprimir_pdf(ruta):
+    """Envía el PDF a la impresora predeterminada (o lo abre si el sistema no lo permite)."""
+    try:
+        import subprocess
+        if sys.platform.startswith("win"):
+            try:
+                os.startfile(ruta, "print")
+            except OSError:
+                os.startfile(ruta)
+        elif shutil.which("lp"):
+            subprocess.Popen(["lp", ruta])
+        elif sys.platform == "darwin":
+            subprocess.Popen(["open", ruta])
+        else:
+            subprocess.Popen(["xdg-open", ruta])
+        return True
+    except Exception as e:
+        messagebox.showerror("No se pudo imprimir", f"{e}\n\nPuedes exportar el PDF e imprimirlo manualmente.")
+        return False
+
+
+def exportar_o_imprimir_pdf(app, accion, plantilla, titulo, columnas, filas, nombre_base, parent=None, **kw):
+    """accion = 'exportar' (pide dónde guardar) o 'imprimir' (genera un PDF temporal y lo manda a imprimir)."""
+    import tempfile
+    parent = parent or app.root
+    ahora = datetime.now()
+    kw.setdefault("emitido_por", getattr(app, "usuario_login", "") or "Dirección")
+    try:
+        if accion == "imprimir":
+            ruta = os.path.join(tempfile.gettempdir(), f"{nombre_base}_{ahora:%Y%m%d_%H%M%S}.pdf")
+            generar_pdf(ruta, titulo, columnas, filas, plantilla=plantilla, **kw)
+            imprimir_pdf(ruta)
+            return ruta
+        ruta = filedialog.asksaveasfilename(
+            parent=parent,
+            title="Guardar documento PDF",
+            defaultextension=".pdf",
+            initialdir=BASE_DIR,
+            initialfile=f"{nombre_base}_{ahora:%Y-%m-%d}.pdf",
+            filetypes=[("Documento PDF", "*.pdf")],
+        )
+        if not ruta:
+            return None
+        if not ruta.lower().endswith(".pdf"):
+            ruta += ".pdf"
+        generar_pdf(ruta, titulo, columnas, filas, plantilla=plantilla, **kw)
+        if messagebox.askyesno("PDF guardado", f"Documento guardado en:\n{ruta}\n\n¿Deseas abrirlo ahora?", parent=parent):
+            abrir_pdf(ruta)
+        return ruta
+    except OSError as e:
+        messagebox.showerror("Error al generar PDF", str(e), parent=parent)
+        return None
+
+
+def datos_desde_tabla(tabla, excluir=("ID",)):
+    """Lee las columnas y filas visibles de un Treeview (sin las columnas excluidas)."""
+    todas = list(tabla["columns"])
+    cols = [c for c in todas if c not in excluir]
+    idx = [todas.index(c) for c in cols]
+    filas = []
+    for item in tabla.get_children():
+        vals = tabla.item(item, "values")
+        filas.append([re.sub(r"^[●\s]+(NUEVO · )?", "", str(vals[i])) if i < len(vals) else "" for i in idx])
+    return cols, filas
+
+
+def agregar_botones_pdf(
+    app, barra, tabla, plantilla, titulo, nombre_base,
+    subtitulo="", cabecera=None, side="left", excluir=("ID",), pesos=None, orientacion=None,
+):
+    """Añade a 'barra' los botones 'Exportar PDF' e 'Imprimir' para el contenido de una tabla."""
+
+    def _ejecutar(accion):
+        cols, filas = datos_desde_tabla(tabla, excluir)
+        sub = subtitulo() if callable(subtitulo) else subtitulo
+        cab = cabecera() if callable(cabecera) else cabecera
+        exportar_o_imprimir_pdf(
+            app, accion, plantilla, titulo, cols, filas, nombre_base,
+            subtitulo=sub, cabecera=cab, pesos=pesos, orientacion=orientacion,
+        )
+
+    app.boton(barra, "📄 Exportar PDF", lambda: _ejecutar("exportar"), app.PURPLE, texto_legible_sobre(app.PURPLE)).pack(side=side, padx=(0, 6))
+    app.boton(barra, "🖨 Imprimir", lambda: _ejecutar("imprimir"), app.DARK, app.TEXT_NAV).pack(side=side, padx=(0, 6))
+
+
 class PanelDireccion:
     def __init__(self, root, modo_oscuro=False, colores_personalizados=None):
         self.root = root
@@ -5257,7 +5725,13 @@ class PanelDireccion:
                 lambda g=grupo_nombre: self.carga_masiva_alumnos(grupo_predefinido=g),
                 self.TEAL,
                 "#FFFFFF",
-            ).pack(side="left")
+            ).pack(side="left", padx=(0, 6))
+            agregar_botones_pdf(
+                self, bar_al, tabla_al, "alumnos", f"Lista de alumnos · Grupo {grupo_nombre}", f"alumnos_{grupo_nombre.replace('°', '')}",
+                subtitulo=f"Grupo {grupo_nombre} · Docente: {docente}",
+                cabecera=[("Grupo", grupo_nombre), ("Docente", docente), ("Alumnos", total_al)],
+                pesos=[28, 8, 24, 14, 9, 8, 10],
+            )
 
             # Alertas del grupo: docentes + alumnos en umbral
             bloque_alertas = tk.Frame(pestana_grupo, bg=self.WHITE, highlightbackground=self.BORDER, highlightthickness=1)
@@ -5929,7 +6403,14 @@ class PanelDireccion:
             finally:
                 cerrar_conexion(db_d, cur_d)
 
-        self.boton(sec_list.body, "Eliminar comunicado", eliminar_comunicado, self.RED, "#FFFFFF").pack(anchor="w", pady=(8, 0))
+        barra_com = tk.Frame(sec_list.body, bg=self.WHITE)
+        barra_com.pack(fill="x", pady=(8, 0))
+        self.boton(barra_com, "Eliminar comunicado", eliminar_comunicado, self.RED, "#FFFFFF").pack(side="left", padx=(0, 6))
+        agregar_botones_pdf(
+            self, barra_com, tabla_com, "comunicados", "Comunicados oficiales", "comunicados_oficiales",
+            subtitulo="Historial de comunicados emitidos por la Dirección",
+            cabecera=[("Emite", "Dirección escolar")], pesos=[12, 28, 60],
+        )
 
     def _conteos_insignias(self):
         cuentas = {}
@@ -6408,6 +6889,12 @@ class PanelDireccion:
         self.boton(barra_inc, "Marcar atendida", cerrar, self.GOLD, "#FFFFFF").pack(side="left", padx=(0, 6))
         self.boton(barra_inc, "Eliminar", eliminar_inc, self.RED, "#FFFFFF").pack(side="left", padx=(0, 6))
         self.boton(barra_inc, "Actualizar", lambda: self.mostrar("Conducta / Incidencias"), self.BG, texto_legible_sobre(self.BG)).pack(side="right")
+        agregar_botones_pdf(
+            self, barra_inc, itable, "incidencias", "Reporte de incidencias de conducta", "incidencias",
+            subtitulo="Incidencias reportadas por los docentes",
+            cabecera=[("Emite", "Dirección escolar"), ("Total de incidencias", len(incs))],
+            pesos=[10, 20, 8, 14, 38, 10],
+        )
 
    # Reemplaza el método `pagina_cartas_compromiso` dentro de `PanelDireccion` con esta versión:
 
@@ -6940,7 +7427,12 @@ class PanelDireccion:
             self.boton(pie, "Guardar en sistema", guardar_carta_bd, self.GOLD, "#FFFFFF", True).pack(side="right", padx=(6, 0))
             self.boton(pie, "Exportar (.PDF)", exportar_carta_pdf, self.PURPLE, texto_legible_sobre(self.PURPLE), True).pack(side="right")
 
-        self.boton(actions, "📄 Generar carta compromiso", abrir_formato_carta, self.GOLD, "#FFFFFF").pack(side="left")
+        self.boton(actions, "📄 Generar carta compromiso", abrir_formato_carta, self.GOLD, "#FFFFFF").pack(side="left", padx=(0, 6))
+        agregar_botones_pdf(
+            self, actions, table, "alertas", "Alumnos candidatos a carta compromiso", "candidatos_carta_compromiso",
+            subtitulo="Alumnos que alcanzaron el umbral de faltas o retardos",
+            cabecera=[("Emite", "Dirección escolar")], pesos=[22, 8, 20, 13, 9, 8, 20],
+        )
 
         sec_seg = self.seccion(self.contenido, "Seguimientos y cartas compromiso registrados")
         sec_seg.pack(fill="both", expand=True, padx=18, pady=6)
@@ -7301,7 +7793,11 @@ class PanelDireccion:
         actions = tk.Frame(listing, bg=self.WHITE)
         actions.pack(fill="x", pady=(8, 0))
         self.boton(actions, "Editar", lambda: self.editar_evento(table), self.DARK, self.TEXT_NAV).pack(side="left", padx=(0, 6))
-        self.boton(actions, "Eliminar", lambda: self.eliminar_evento(table), self.RED, "#FFFFFF").pack(side="left")
+        self.boton(actions, "Eliminar", lambda: self.eliminar_evento(table), self.RED, "#FFFFFF").pack(side="left", padx=(0, 6))
+        agregar_botones_pdf(
+            self, actions, table, "calendario", "Calendario de actividades", "calendario_actividades",
+            subtitulo="Eventos escolares registrados", cabecera=[("Emite", "Dirección escolar")], pesos=[16, 10, 74],
+        )
 
     def agregar_evento(self, fecha_inicial=None):
         fecha_def = fecha_inicial or f"{self.cal_anio:04d}-{self.cal_mes:02d}-{min(date.today().day, calendar.monthrange(self.cal_anio, self.cal_mes)[1]):02d}"
@@ -7414,62 +7910,50 @@ class PanelDireccion:
             tk.Label(row, text=str(m.get(name, 0)), bg=self.WHITE, fg=self.TEAL if _color_claro_o_oscuro(self.WHITE) == "claro" else self.PURPLE, font=("Segoe UI", 9, "bold")).pack(side="right")
         btns = tk.Frame(box, bg=self.WHITE)
         btns.pack(fill="x", pady=(10, 0))
-        self.boton(btns, "Exportar historial (CSV)", self.exportar_csv, self.GOLD, "#FFFFFF").pack(side="left", padx=(0, 6))
-        self.boton(btns, "Exportar alumnos (CSV)", self.exportar_alumnos, self.LAVENDER, texto_legible_sobre(self.LAVENDER)).pack(side="left")
+        self.boton(btns, "📄 Historial de asistencia (PDF)", lambda: self.exportar_csv("exportar"), self.GOLD, "#FFFFFF").pack(side="left", padx=(0, 6))
+        self.boton(btns, "🖨 Imprimir historial", lambda: self.exportar_csv("imprimir"), self.DARK, self.TEXT_NAV).pack(side="left", padx=(0, 6))
+        self.boton(btns, "📄 Lista de alumnos (PDF)", lambda: self.exportar_alumnos("exportar"), self.LAVENDER, texto_legible_sobre(self.LAVENDER)).pack(side="left", padx=(0, 6))
+        self.boton(btns, "🖨 Imprimir alumnos", lambda: self.exportar_alumnos("imprimir"), self.DARK, self.TEXT_NAV).pack(side="left")
 
-    def exportar_csv(self):
+    def exportar_csv(self, accion="exportar"):
+        """Historial de asistencia del ciclo en PDF (nombre conservado por compatibilidad)."""
         db = None
         cur = None
         try:
-            ruta = filedialog.asksaveasfilename(
-                parent=self.root,
-                title="Guardar historial de asistencia",
-                defaultextension=".csv",
-                initialdir=BASE_DIR,
-                initialfile="reporte_asistencia.csv",
-                filetypes=[("Archivos CSV", "*.csv")],
-            )
-            if not ruta:
-                return
             db = self.conectar(incluir_bd=True)
             cur = db.cursor()
             cur.execute(
                 """
-                SELECT a.fecha, al.id, al.nombre, al.grupo, a.estado
+                SELECT a.fecha, al.nombre, al.grupo, a.estado
                 FROM asistencias a JOIN alumnos al ON al.id = a.alumno_id
-                ORDER BY a.fecha DESC
+                ORDER BY a.fecha DESC, al.grupo, al.nombre
                 """
             )
-            rows = cur.fetchall()
-            with open(ruta, "w", newline="", encoding="utf-8-sig") as f:
-                writer = csv.writer(f)
-                writer.writerow(["Fecha", "ID alumno", "Nombre", "Grupo", "Estado"])
-                writer.writerows(rows)
-            messagebox.showinfo("Exportado", f"Guardado en:\n{ruta}")
-        except (OSError, MySQLError) as e:
+            rows = [(str(f), n, g, e) for f, n, g, e in cur.fetchall()]
+        except MySQLError as e:
             messagebox.showerror("Error", str(e))
+            return
         finally:
             cerrar_conexion(db, cur)
+        resumen = [(est, sum(1 for r in rows if r[3] == est)) for est in ("Presente", "Retardo", "Falta", "Justificante")]
+        exportar_o_imprimir_pdf(
+            self, accion, "asistencia", "Historial de asistencia",
+            ["Fecha", "Alumno", "Grupo", "Estado"], rows, "historial_asistencia",
+            subtitulo="Registro general de asistencia del ciclo escolar en curso",
+            cabecera=[("Emite", "Dirección escolar"), ("Fecha de emisión", date.today().strftime("%d/%m/%Y"))],
+            resumen=resumen, pesos=[12, 40, 10, 14],
+        )
 
-    def exportar_alumnos(self):
-        try:
-            ruta = filedialog.asksaveasfilename(
-                parent=self.root,
-                title="Guardar lista de alumnos",
-                defaultextension=".csv",
-                initialdir=BASE_DIR,
-                initialfile="lista_alumnos.csv",
-                filetypes=[("Archivos CSV", "*.csv")],
-            )
-            if not ruta:
-                return
-            with open(ruta, "w", newline="", encoding="utf-8-sig") as f:
-                writer = csv.writer(f)
-                writer.writerow(["ID", "Nombre", "Grupo", "Retardos", "Faltas", "Tutor/a", "Teléfono"])
-                writer.writerows(self.obtener_alumnos())
-            messagebox.showinfo("Exportado", f"Guardado en:\n{ruta}")
-        except (OSError, MySQLError) as e:
-            messagebox.showerror("Error", str(e))
+    def exportar_alumnos(self, accion="exportar"):
+        alumnos = self.obtener_alumnos()
+        filas = [(n, g, t or "—", tel or "—", r, f) for _i, n, g, r, f, t, tel in alumnos]
+        exportar_o_imprimir_pdf(
+            self, accion, "alumnos", "Lista general de alumnos",
+            ["Alumno", "Grupo", "Tutor/a", "Teléfono", "Retardos", "Faltas"], filas, "lista_alumnos",
+            subtitulo="Alumnos inscritos en la escuela",
+            cabecera=[("Emite", "Dirección escolar"), ("Total de alumnos", len(filas))],
+            pesos=[30, 8, 26, 14, 9, 9],
+        )
 
     def _aplicar_colores_guardados_dir(self, nuevos_colores):
         self.colores_personalizados = dict(nuevos_colores)
@@ -7698,9 +8182,44 @@ class PanelDocente:
         self._suspender_resize = False
         inicializar_base_datos_principal()
         self.obtener_grupos_docente()
+        self._auto_asist_fecha = None
+        self._autoregistrar_asistencia_hoy()
         self.configurar_estilos()
         self.root.bind("<Configure>", self.detectar_tamano)
         self.crear_panel(self.pagina)
+
+    def _autoregistrar_asistencia_hoy(self):
+        """Al abrir la aplicación (y al cambiar de día) todos los alumnos del grupo quedan con
+        asistencia (Presente) de lunes a viernes. El docente solo corrige las excepciones (F, R, J)."""
+        hoy = date.today()
+        if getattr(self, "_auto_asist_fecha", None) == hoy.isoformat() or hoy.weekday() >= 5 or not self.grupos:
+            return
+        db = None
+        cur = None
+        try:
+            db = self.conectar(incluir_bd=True)
+            cur = db.cursor()
+            ph = ",".join(["%s"] * len(self.grupos))
+            cur.execute(
+                f"INSERT IGNORE INTO asistencias (alumno_id, fecha, estado) "
+                f"SELECT id, %s, 'Presente' FROM alumnos WHERE grupo IN ({ph})",
+                (hoy.isoformat(), *self.grupos),
+            )
+            db.commit()
+            self._auto_asist_fecha = hoy.isoformat()
+        except MySQLError as e:
+            registrar_evento_app("No se pudo autoregistrar la asistencia del día", e)
+        finally:
+            cerrar_conexion(db, cur)
+
+    def _cab_docente(self):
+        grupo = self.grupos[0] if self.grupos else "Sin grupo"
+        return [("Docente", self.docente_nombre), ("Grupo", grupo), ("Usuario", self.usuario_login),
+                ("Fecha de emisión", date.today().strftime("%d/%m/%Y"))]
+
+    def _sub_docente(self, texto):
+        grupo = self.grupos[0] if self.grupos else "Sin grupo"
+        return f"{texto} · Grupo {grupo} · Docente {self.docente_nombre}"
 
     def actualizar_colores(self):
         t = paleta_base_para(self.colores_personalizados, self.modo_oscuro)
@@ -8092,14 +8611,13 @@ class PanelDocente:
             ("⌂", "Inicio"),
             ("♙", "Mis Alumnos"),
             ("✓", "Asistencia"),
-            ("🕘", "Historial de Asistencia"),
             ("▤", "Justificantes"),
-            ("📅", "Horario de Clases"),
-            ("▦", "Calendario Oficial"),
+            ("▦", "Calendario de Actividades"),
             ("!", "Reportar Incidencia"),
             ("✉", "Comunicados Oficiales"),
             ("💬", "Mensajes a Dirección"),
-            ("⚙", "Resumen del Grupo"),
+            ("🕘", "Historial de Asistencia"),
+            ("⚙", "Configuración"),
         ]
 
         self._items_menu = {}
@@ -8189,7 +8707,7 @@ class PanelDocente:
             ("Mis Alumnos", "Mis Alumnos"),
             ("Asistencia", "Asistencia"),
             ("Justificantes", "Justificantes"),
-            ("Resumen", "Resumen del Grupo"),
+            ("Configuración", "Configuración"),
         ]:
             es_act = self.pagina == q_dest
             btn_q = self.boton(
@@ -8261,10 +8779,26 @@ class PanelDocente:
             )
         for fila in filas:
             tabla.insert("", "end", values=fila)
+
+        def _rueda(event):
+            try:
+                if getattr(event, "num", None) == 4:
+                    self.canvas.yview_scroll(-3, "units")
+                elif getattr(event, "num", None) == 5:
+                    self.canvas.yview_scroll(3, "units")
+                else:
+                    self.canvas.yview_scroll(int(-1 * (event.delta / 120)), "units")
+            except tk.TclError:
+                pass
+            return "break"
+
+        for ev in ("<MouseWheel>", "<Button-4>", "<Button-5>"):
+            tabla.bind(ev, _rueda)
         return tabla
 
     def mostrar(self, pagina):
         self.pagina = pagina
+        self._autoregistrar_asistencia_hoy()
         self._refrescar_barra_rapida()
         for w in self.contenido.winfo_children():
             w.destroy()
@@ -8276,12 +8810,11 @@ class PanelDocente:
             "Asistencia": f"Pase de lista rápido · Grupo {grupo_actual}",
             "Historial de Asistencia": f"Consulta y corrección de asistencia por fecha · Grupo {grupo_actual}",
             "Justificantes": f"Justificantes y evidencias · Grupo {grupo_actual}",
-            "Calendario Oficial": "Juntas, suspensiones y eventos de la escuela",
-            "Horario de Clases": f"Horario semanal · Grupo {grupo_actual}",
+            "Calendario de Actividades": "Juntas, suspensiones y eventos de la escuela",
             "Reportar Incidencia": f"Incidencias de conducta · Grupo {grupo_actual}",
             "Comunicados Oficiales": "Avisos y comunicados emitidos por la Dirección",
             "Mensajes a Dirección": f"Mensajes de {self.docente_nombre} a Dirección",
-            "Resumen del Grupo": f"Estadísticas del grupo {grupo_actual}",
+            "Configuración": f"Colores, reportes y estadísticas del grupo {grupo_actual}",
         }
         self.titulo(pagina, subtitulos.get(pagina, "Panel Docente"))
         rutas = {
@@ -8290,12 +8823,11 @@ class PanelDocente:
             "Asistencia": self.pagina_asistencia,
             "Historial de Asistencia": self.pagina_historial_asistencia,
             "Justificantes": self.pagina_justificantes,
-            "Calendario Oficial": self.pagina_calendario_docente,
-            "Horario de Clases": self.pagina_horario,
+            "Calendario de Actividades": self.pagina_calendario_docente,
             "Reportar Incidencia": self.pagina_reportar_incidencia,
             "Comunicados Oficiales": self.pagina_comunicados_docente,
             "Mensajes a Dirección": self.pagina_mensajes,
-            "Resumen del Grupo": self.pagina_resumen_grupo,
+            "Configuración": self.pagina_resumen_grupo,
         }
         rutas.get(pagina, self.pagina_inicio_docente)()
         self._refrescar_menu_lateral()
@@ -8499,6 +9031,11 @@ class PanelDocente:
             elif int(vals[3]) > 0:
                 self.tabla_alumnos_doc.item(item, tags=("retardo",))
         aplicar_borde_alerta_tabla(self.tabla_alumnos_doc, self.modo_oscuro, self.RED, col_estado=5)
+        agregar_botones_pdf(
+            self, actions, self.tabla_alumnos_doc, "alumnos", "Lista de alumnos del grupo", "lista_alumnos_grupo",
+            subtitulo=lambda: self._sub_docente("Alumnos inscritos"), cabecera=self._cab_docente,
+            pesos=[34, 10, 12, 12, 16],
+        )
 
     def seguimiento_docente(self):
         tabla = getattr(self, "tabla_alumnos_doc", None)
@@ -8680,6 +9217,21 @@ class PanelDocente:
             finally:
                 cerrar_conexion(db_t, cur_t)
 
+        def pdf_lista_hoy(accion):
+            filas_pdf = [
+                (i, a[1], "Asistencia" if estados_hoy.get(int(a[0])) == "Presente" else estados_hoy.get(int(a[0]), "Sin registro"))
+                for i, a in enumerate(alumnos, start=1)
+            ]
+            resumen = [(e, sum(1 for f in filas_pdf if f[2] == e)) for e in ("Asistencia", "Falta", "Retardo", "Justificante", "Sin registro")]
+            exportar_o_imprimir_pdf(
+                self, accion, "asistencia", f"Lista de asistencia · {date.today().strftime('%d/%m/%Y')}",
+                ["N°", "Alumno", "Estado"], filas_pdf, "lista_asistencia",
+                subtitulo=self._sub_docente("Pase de lista del día"), cabecera=self._cab_docente(),
+                resumen=resumen, pesos=[6, 60, 20],
+            )
+
+        self.boton(barra_sup, "🖨 Imprimir", lambda: pdf_lista_hoy("imprimir"), self.DARK, self.TEXT_NAV).pack(side="right", padx=(6, 0))
+        self.boton(barra_sup, "📄 PDF", lambda: pdf_lista_hoy("exportar"), self.LAVENDER, texto_legible_sobre(self.LAVENDER)).pack(side="right", padx=(6, 0))
         self.boton(barra_sup, "⬆ Carga masiva", self.carga_masiva_asistencia, self.PURPLE, texto_legible_sobre(self.PURPLE)).pack(side="right", padx=(6, 0))
         self.boton(barra_sup, "✓ Todos A", marcar_todos_presentes, self.GOLD, "#FFFFFF").pack(side="right")
 
@@ -9038,7 +9590,14 @@ class PanelDocente:
             jid = str(jtable_doc.item(jtable_doc.selection()[0], "values")[0])
             abrir_visor_evidencia(self.root, ruta_evidencia_para_ver(jid, rutas_doc.get(jid, "")))
 
-        self.boton(sec_list.body, "Ver evidencia adjunta", ver_ev_doc, self.PURPLE, texto_legible_sobre(self.PURPLE)).pack(anchor="w", pady=(8, 0))
+        barra_jd = tk.Frame(sec_list.body, bg=self.WHITE)
+        barra_jd.pack(fill="x", pady=(8, 0))
+        self.boton(barra_jd, "Ver evidencia adjunta", ver_ev_doc, self.PURPLE, texto_legible_sobre(self.PURPLE)).pack(side="left", padx=(0, 6))
+        agregar_botones_pdf(
+            self, barra_jd, jtable_doc, "justificantes", "Justificantes del grupo", "justificantes_grupo",
+            subtitulo=lambda: self._sub_docente("Justificantes recibidos"), cabecera=self._cab_docente,
+            pesos=[24, 8, 12, 30, 16, 12],
+        )
 
     def carga_masiva_justificantes(self):
         alumnos = self.obtener_alumnos_docente()
@@ -9096,181 +9655,6 @@ class PanelDocente:
             [[ejemplo_nombre, "Cita médica", date.today().isoformat(), "Pendiente"]],
             procesar,
         )
-
-    def pagina_horario(self):
-        grupo_actual = self.grupos[0] if self.grupos else "Sin grupo"
-        dias = ["Lunes", "Martes", "Miércoles", "Jueves", "Viernes"]
-        franjas = []
-        celdas = {}
-        db = None
-        cur = None
-        try:
-            db = self.conectar(incluir_bd=True)
-            cur = db.cursor()
-            cur.execute("SELECT etiqueta FROM horario_franjas WHERE grupo=%s ORDER BY etiqueta", (grupo_actual,))
-            franjas = [r[0] for r in cur.fetchall()]
-            if not franjas:
-                # Primera vez: horario base que el docente puede modificar
-                base = ["08:00 - 09:00", "09:00 - 10:00", "10:00 - 11:00", "11:00 - 11:30", "11:30 - 12:30", "12:30 - 13:30"]
-                cur.executemany("INSERT IGNORE INTO horario_franjas (grupo, etiqueta) VALUES (%s, %s)", [(grupo_actual, f) for f in base])
-                ejemplo = [
-                    ("Lunes", "08:00 - 09:00", "Español"),
-                    ("Lunes", "09:00 - 10:00", "Matemáticas"),
-                    ("Martes", "08:00 - 09:00", "Ciencias Naturales"),
-                    ("Miércoles", "10:00 - 11:00", "Educación Física"),
-                    ("Jueves", "09:00 - 10:00", "Historia / Geografía"),
-                    ("Viernes", "08:00 - 09:00", "Artes y Manualidades"),
-                ] + [(d, "11:00 - 11:30", "Receso") for d in dias]
-                cur.executemany(
-                    "INSERT IGNORE INTO horario_clases (grupo, dia, franja, materia) VALUES (%s, %s, %s, %s)",
-                    [(grupo_actual, d, f, m) for d, f, m in ejemplo],
-                )
-                db.commit()
-                franjas = base
-            cur.execute("SELECT dia, franja, materia FROM horario_clases WHERE grupo=%s", (grupo_actual,))
-            celdas = {(d, f): m for d, f, m in cur.fetchall()}
-        except MySQLError as e:
-            messagebox.showerror("Error MySQL", str(e))
-        finally:
-            cerrar_conexion(db, cur)
-
-        fg_l = texto_legible_sobre(self.WHITE)
-        sec = self.seccion(self.contenido, f"Horario de Clases Semanal · Grupo {grupo_actual}")
-        sec.pack(fill="both", padx=18, pady=(14, 6))
-        box = sec.body
-
-        barra = tk.Frame(box, bg=self.WHITE)
-        barra.pack(fill="x", pady=(0, 8))
-        tk.Label(
-            barra,
-            text="Haz clic en una celda para editar la asignatura, o en la hora para cambiarla o eliminarla.",
-            bg=self.WHITE,
-            fg=self.MUTED,
-            font=("Segoe UI", 9),
-        ).pack(side="left")
-
-        def agregar_franja():
-            datos = self.formulario_modal("Nueva franja horaria", [("Horario (ej. 13:30 - 14:30)", "", None)])
-            if not datos:
-                return
-            etiqueta = list(datos.values())[0].strip()
-            if not etiqueta:
-                return
-            if len(etiqueta) > 20:
-                messagebox.showwarning("Muy largo", "Usa un formato corto, por ejemplo 13:30 - 14:30.")
-                return
-            self._horario_sql("INSERT IGNORE INTO horario_franjas (grupo, etiqueta) VALUES (%s, %s)", (grupo_actual, etiqueta))
-
-        self.boton(barra, "＋ Agregar franja horaria", agregar_franja, self.GOLD, "#FFFFFF").pack(side="right")
-
-        rejilla = tk.Frame(box, bg=self.BORDER, padx=1, pady=1)
-        rejilla.pack(fill="x")
-        rejilla.grid_columnconfigure(0, weight=0, minsize=120)
-        for c in range(1, len(dias) + 1):
-            rejilla.grid_columnconfigure(c, weight=1, uniform="dia")
-
-        hoy_idx = date.today().weekday()
-        tk.Label(rejilla, text="HORA", bg=self.NAVY, fg=self.TEXT_NAV, font=("Segoe UI", 8, "bold"), pady=9).grid(row=0, column=0, sticky="nsew", padx=(0, 1), pady=(0, 1))
-        for c, dia in enumerate(dias, start=1):
-            es_hoy = c - 1 == hoy_idx
-            tk.Label(
-                rejilla,
-                text=dia.upper() + ("  ●" if es_hoy else ""),
-                bg=self.PURPLE if es_hoy else self.NAVY,
-                fg=texto_legible_sobre(self.PURPLE) if es_hoy else self.TEXT_NAV,
-                font=("Segoe UI", 8, "bold"),
-                pady=9,
-            ).grid(row=0, column=c, sticky="nsew", padx=(0, 1), pady=(0, 1))
-
-        suaves = [self.LAVENDER, self.BLUE_SOFT, self.GREEN_SOFT, self.YELLOW_SOFT, self.RED_SOFT]
-
-        def color_materia(materia):
-            if not materia:
-                return self.WHITE
-            if materia.strip().lower() == "receso":
-                return self.BG
-            return suaves[sum(ord(ch) for ch in materia.strip().lower()) % len(suaves)]
-
-        def editar_celda(dia, franja):
-            actual = celdas.get((dia, franja), "")
-            datos = self.formulario_modal(f"{dia} · {franja}", [("Asignatura (vacío = dejar libre)", actual, None)], permitir_vacios=True)
-            if datos is None:
-                return
-            materia = list(datos.values())[0].strip()[:100]
-            if materia:
-                self._horario_sql(
-                    "INSERT INTO horario_clases (grupo, dia, franja, materia) VALUES (%s, %s, %s, %s) "
-                    "ON DUPLICATE KEY UPDATE materia=VALUES(materia)",
-                    (grupo_actual, dia, franja, materia),
-                )
-            else:
-                self._horario_sql("DELETE FROM horario_clases WHERE grupo=%s AND dia=%s AND franja=%s", (grupo_actual, dia, franja))
-
-        def editar_franja(franja):
-            datos = self.formulario_modal(f"Franja {franja}", [("Horario (vacío = eliminar la fila)", franja, None)], permitir_vacios=True)
-            if datos is None:
-                return
-            nueva = list(datos.values())[0].strip()
-            if nueva == franja:
-                return
-            if not nueva:
-                if not messagebox.askyesno("Eliminar franja", f"¿Eliminar la franja {franja} y sus asignaturas?"):
-                    return
-                self._horario_sql_multi([
-                    ("DELETE FROM horario_clases WHERE grupo=%s AND franja=%s", (grupo_actual, franja)),
-                    ("DELETE FROM horario_franjas WHERE grupo=%s AND etiqueta=%s", (grupo_actual, franja)),
-                ])
-                return
-            if len(nueva) > 20:
-                messagebox.showwarning("Muy largo", "Usa un formato corto, por ejemplo 13:30 - 14:30.")
-                return
-            if nueva in franjas:
-                messagebox.showwarning("Duplicada", "Ya existe una franja con ese horario.")
-                return
-            self._horario_sql_multi([
-                ("INSERT INTO horario_franjas (grupo, etiqueta) VALUES (%s, %s)", (grupo_actual, nueva)),
-                ("UPDATE horario_clases SET franja=%s WHERE grupo=%s AND franja=%s", (nueva, grupo_actual, franja)),
-                ("DELETE FROM horario_franjas WHERE grupo=%s AND etiqueta=%s", (grupo_actual, franja)),
-            ])
-
-        for r, franja in enumerate(franjas, start=1):
-            lbl_h = tk.Label(rejilla, text=franja, bg=self.DARK, fg=self.TEXT_NAV, font=("Segoe UI", 9, "bold"), cursor="hand2", padx=8, pady=14)
-            lbl_h.grid(row=r, column=0, sticky="nsew", padx=(0, 1), pady=(0, 1))
-            lbl_h.bind("<Button-1>", lambda e, f=franja: editar_franja(f))
-            for c, dia in enumerate(dias, start=1):
-                materia = celdas.get((dia, franja), "")
-                bg_c = color_materia(materia)
-                lbl_c = tk.Label(
-                    rejilla,
-                    text=materia if materia else "＋",
-                    bg=bg_c,
-                    fg=texto_legible_sobre(bg_c) if materia else self.MUTED,
-                    font=("Segoe UI", 9, "bold" if materia else "normal"),
-                    wraplength=140,
-                    justify="center",
-                    cursor="hand2",
-                    pady=14,
-                )
-                lbl_c.grid(row=r, column=c, sticky="nsew", padx=(0, 1), pady=(0, 1))
-                lbl_c.bind("<Button-1>", lambda e, d=dia, f=franja: editar_celda(d, f))
-
-    def _horario_sql(self, sql, params):
-        self._horario_sql_multi([(sql, params)])
-
-    def _horario_sql_multi(self, operaciones):
-        db = None
-        cur = None
-        try:
-            db = self.conectar(incluir_bd=True)
-            cur = db.cursor()
-            for sql, params in operaciones:
-                cur.execute(sql, params)
-            db.commit()
-        except MySQLError as e:
-            messagebox.showerror("Error MySQL", str(e))
-        finally:
-            cerrar_conexion(db, cur)
-        self.mostrar("Horario de Clases")
 
     def pagina_comunicados_docente(self):
         rows = []
@@ -9347,7 +9731,12 @@ class PanelDocente:
         tabla.bind("<Double-1>", ver_comunicado)
         barra = tk.Frame(sec.body, bg=self.WHITE)
         barra.pack(fill="x", pady=(8, 0))
-        self.boton(barra, "Ver comunicado completo", ver_comunicado, self.PURPLE, texto_legible_sobre(self.PURPLE)).pack(side="left")
+        self.boton(barra, "Ver comunicado completo", ver_comunicado, self.PURPLE, texto_legible_sobre(self.PURPLE)).pack(side="left", padx=(0, 6))
+        agregar_botones_pdf(
+            self, barra, tabla, "comunicados", "Comunicados oficiales de Dirección", "comunicados",
+            subtitulo="Avisos y comunicados emitidos por la Dirección escolar", cabecera=self._cab_docente,
+            pesos=[12, 28, 60],
+        )
 
     def _conteos_insignias(self):
         cuentas = {}
@@ -9496,7 +9885,14 @@ class PanelDocente:
             self.boton(win, "Cerrar", win.destroy, self.BG, texto_legible_sobre(self.BG), True).pack(side="bottom", anchor="e", padx=16, pady=14)
 
         tabla.bind("<Double-1>", lambda e: ver_respuesta())
-        self.boton(sec_list.body, "Ver mensaje y respuesta", ver_respuesta, self.PURPLE, texto_legible_sobre(self.PURPLE)).pack(anchor="w", pady=(8, 0))
+        barra_msg = tk.Frame(sec_list.body, bg=self.WHITE)
+        barra_msg.pack(fill="x", pady=(8, 0))
+        self.boton(barra_msg, "Ver mensaje y respuesta", ver_respuesta, self.PURPLE, texto_legible_sobre(self.PURPLE)).pack(side="left", padx=(0, 6))
+        agregar_botones_pdf(
+            self, barra_msg, tabla, "mensajes", "Mensajes enviados a Dirección", "mensajes_direccion",
+            subtitulo=lambda: self._sub_docente("Historial de mensajes"), cabecera=self._cab_docente,
+            pesos=[12, 22, 46, 16],
+        )
 
     def _cambiar_mes_calendario_doc(self, delta):
         hoy = date.today()
@@ -9507,7 +9903,7 @@ class PanelDocente:
         elif mes > 12:
             mes, anio = 1, anio + 1
         self.cal_mes_doc, self.cal_anio_doc = mes, anio
-        self.mostrar("Calendario Oficial")
+        self.mostrar("Calendario de Actividades")
 
     def _detalle_dia_calendario_doc(self, fecha_iso, eventos):
         win = tk.Toplevel(self.root)
@@ -9558,7 +9954,7 @@ class PanelDocente:
             eventos_por_fecha.setdefault(str(f_ev)[:10], []).append((str(h_ev or "08:00"), str(t_ev)))
 
         nombre_mes = MESES_ES[mes] if 1 <= mes <= 12 else str(mes)
-        sec = self.seccion(self.contenido, "Calendario Escolar")
+        sec = self.seccion(self.contenido, "Calendario de Actividades")
         sec.pack(fill="both", expand=True, padx=18, pady=(14, 6))
         box = sec.body
 
@@ -9568,7 +9964,7 @@ class PanelDocente:
         self.boton(barra, "Mes siguiente ▶", lambda: self._cambiar_mes_calendario_doc(1), self.DARK, self.TEXT_NAV).pack(side="left", padx=(0, 6))
         self.boton(
             barra, "Hoy",
-            lambda: (setattr(self, "cal_anio_doc", hoy.year), setattr(self, "cal_mes_doc", hoy.month), self.mostrar("Calendario Oficial")),
+            lambda: (setattr(self, "cal_anio_doc", hoy.year), setattr(self, "cal_mes_doc", hoy.month), self.mostrar("Calendario de Actividades")),
             self.LAVENDER, texto_legible_sobre(self.LAVENDER),
         ).pack(side="left", padx=(0, 12))
         tk.Label(
@@ -9577,6 +9973,20 @@ class PanelDocente:
             font=("Segoe UI", 12, "bold"),
         ).pack(side="left")
         tk.Label(barra, text="Solo consulta · haz clic en un día para ver sus eventos", bg=self.WHITE, fg=self.MUTED, font=("Segoe UI", 8)).pack(side="right")
+
+        def pdf_calendario(accion):
+            filas_cal = [(str(f)[:10], str(h or "08:00"), str(t)) for f, h, t in eventos_mes]
+            exportar_o_imprimir_pdf(
+                self, accion, "calendario", f"Calendario de actividades · {nombre_mes} {anio}",
+                ["Fecha", "Hora", "Actividad"], filas_cal, f"calendario_{anio}_{mes:02d}",
+                subtitulo=f"Actividades escolares de {nombre_mes} {anio}", cabecera=self._cab_docente(),
+                pesos=[16, 10, 74],
+            )
+
+        barra_pdf = tk.Frame(box, bg=self.WHITE)
+        barra_pdf.pack(fill="x", pady=(0, 8))
+        self.boton(barra_pdf, "📄 Exportar mes (PDF)", lambda: pdf_calendario("exportar"), self.PURPLE, texto_legible_sobre(self.PURPLE)).pack(side="left", padx=(0, 6))
+        self.boton(barra_pdf, "🖨 Imprimir mes", lambda: pdf_calendario("imprimir"), self.DARK, self.TEXT_NAV).pack(side="left")
 
         grid_cal = tk.Frame(box, bg=self.BORDER, padx=1, pady=1)
         grid_cal.pack(fill="both", expand=True)
@@ -9744,14 +10154,21 @@ class PanelDocente:
         ent_f.bind("<Return>", ir_fecha)
         self.boton(barra, "Ir", ir_fecha, self.PURPLE, texto_legible_sobre(self.PURPLE)).pack(side="left", padx=(0, 6))
         self.boton(barra, "Hoy", lambda: ir_a(date.today()), self.BG, texto_legible_sobre(self.BG)).pack(side="left")
-        self.boton(barra, "⬇ Reporte del grupo (CSV)", self.exportar_reporte_grupo, self.GOLD, "#FFFFFF").pack(side="right")
+        self.boton(barra, "📄 Reporte mensual (PDF)", lambda: self.exportar_reporte_grupo("exportar"), self.GOLD, "#FFFFFF").pack(side="right")
 
         if not alumnos:
             tk.Label(sec.body, text="No hay alumnos asignados en este grupo.", bg=self.WHITE, fg=self.MUTED).pack(anchor="w")
             return
 
         filas = [(a[0], a[1], estados.get(int(a[0]), "Sin registro")) for a in alumnos]
-        tabla = self.crear_tabla(sec.body, ("ID", "Alumno", "Estado"), filas, {"Alumno": 260, "Estado": 140}, 10)
+
+        # Botones de corrección ARRIBA de la tabla para que siempre estén a la vista
+        tk.Label(sec.body, text="Selecciona un alumno de la tabla y corrige su registro en esta fecha:", bg=self.WHITE, fg=fg, font=("Segoe UI", 8, "bold")).pack(anchor="w", pady=(0, 4))
+        fila_btn = tk.Frame(sec.body, bg=self.WHITE)
+        fila_btn.pack(fill="x", pady=(0, 8))
+
+        # La tabla muestra todos los alumnos; la página completa se desplaza hacia abajo
+        tabla = self.crear_tabla(sec.body, ("ID", "Alumno", "Estado"), filas, {"Alumno": 260, "Estado": 140}, max(5, min(len(filas), 60)))
         tabla.tag_configure("falta", background=self.RED_SOFT, foreground=texto_legible_sobre(self.RED_SOFT))
         tabla.tag_configure("retardo", background=self.YELLOW_SOFT, foreground=texto_legible_sobre(self.YELLOW_SOFT))
         for item in tabla.get_children():
@@ -9761,10 +10178,6 @@ class PanelDocente:
             elif est == "Retardo":
                 tabla.item(item, tags=("retardo",))
         aplicar_borde_alerta_tabla(tabla, self.modo_oscuro, self.RED, col_estado=2)
-
-        tk.Label(sec.body, text="Corregir el registro del alumno seleccionado en esta fecha:", bg=self.WHITE, fg=fg, font=("Segoe UI", 8, "bold")).pack(anchor="w", pady=(10, 4))
-        fila_btn = tk.Frame(sec.body, bg=self.WHITE)
-        fila_btn.pack(fill="x")
 
         def corregir(codigo):
             if not tabla.selection():
@@ -9780,15 +10193,20 @@ class PanelDocente:
             ("J", "J · Justificante", "#2563EB", "#FFFFFF"),
         ]:
             self.boton(fila_btn, texto_b, lambda c=letra: corregir(c), bg_b, fg_b).pack(side="left", padx=(0, 6))
+        agregar_botones_pdf(
+            self, fila_btn, tabla, "asistencia", f"Asistencia del {fecha}", f"asistencia_{fecha}",
+            subtitulo=lambda: self._sub_docente(f"Registro de asistencia del {fecha}"), cabecera=self._cab_docente,
+            side="right", pesos=[70, 20],
+        )
 
-    def exportar_reporte_grupo(self):
+    def exportar_reporte_grupo(self, accion="exportar"):
         mes_defecto = date.today().strftime("%Y-%m")
-        datos = self.formulario_modal("Reporte mensual del grupo", [("Mes a exportar (AAAA-MM)", mes_defecto, None)])
+        datos = self.formulario_modal("Reporte mensual del grupo", [("Mes del reporte (AAAA-MM)", mes_defecto, None)])
         if not datos:
             return
         mes = list(datos.values())[0].strip()
         try:
-            datetime.strptime(mes + "-01", "%Y-%m-%d")
+            dt_mes = datetime.strptime(mes + "-01", "%Y-%m-%d")
         except ValueError:
             messagebox.showwarning("Mes inválido", "Escribe el mes como AAAA-MM, por ejemplo 2026-12.")
             return
@@ -9797,23 +10215,12 @@ class PanelDocente:
             messagebox.showinfo("Sin datos", "No hay alumnos en tu grupo.")
             return
         grupo_actual = self.grupos[0] if self.grupos else "Grupo"
-        ruta = filedialog.asksaveasfilename(
-            parent=self.root,
-            title="Guardar reporte del grupo",
-            defaultextension=".csv",
-            initialdir=BASE_DIR,
-            initialfile=f"Reporte_{str(grupo_actual).replace(' ', '_')}_{mes}.csv",
-            filetypes=[("Excel / CSV", "*.csv")],
-        )
-        if not ruta:
-            return
         db = None
         cur = None
         try:
             db = self.conectar(incluir_bd=True)
             cur = db.cursor()
             filas = []
-            dt_mes = datetime.strptime(mes + "-01", "%Y-%m-%d")
             f_ini = dt_mes.strftime("%Y-%m-01")
             f_fin = dt_mes.replace(day=calendar.monthrange(dt_mes.year, dt_mes.month)[1]).strftime("%Y-%m-%d")
             for aid, nombre, grupo, ret_acum, fal_acum in alumnos:
@@ -9823,21 +10230,26 @@ class PanelDocente:
                 )
                 c = {e: int(n) for e, n in cur.fetchall()}
                 filas.append([
-                    nombre, grupo,
+                    nombre,
                     c.get("Presente", 0), c.get("Retardo", 0), c.get("Falta", 0), c.get("Justificante", 0),
                     sum(c.values()), ret_acum, fal_acum,
                 ])
-            with open(ruta, "w", newline="", encoding="utf-8-sig") as f:
-                w = csv.writer(f)
-                w.writerow([f"Reporte de asistencia {mes} · Grupo {grupo_actual} · Docente {self.docente_nombre}"])
-                w.writerow(["Alumno", "Grupo", "Asistencias", "Retardos", "Faltas", "Justificantes", "Días registrados", "Retardos acumulados", "Faltas acumuladas"])
-                w.writerows(filas)
-                w.writerow(["TOTAL", "", *[sum(r[i] for r in filas) for i in range(2, 7)], "", ""])
-            messagebox.showinfo("Exportado", f"Reporte guardado en:\n{ruta}")
-        except (OSError, MySQLError) as e:
+        except MySQLError as e:
             messagebox.showerror("Error", str(e))
+            return
         finally:
             cerrar_conexion(db, cur)
+        nombre_mes = f"{MESES_ES[dt_mes.month]} {dt_mes.year}"
+        resumen = [(t, sum(r[i] for r in filas)) for t, i in
+                   (("Asistencias", 1), ("Retardos", 2), ("Faltas", 3), ("Justificantes", 4))]
+        exportar_o_imprimir_pdf(
+            self, accion, "asistencia", f"Reporte mensual de asistencia · {nombre_mes}",
+            ["Alumno", "Asistencias", "Retardos", "Faltas", "Justificantes", "Días registrados", "Retardos acum.", "Faltas acum."],
+            filas, f"reporte_{str(grupo_actual).replace(' ', '_').replace('°', '')}_{mes}",
+            subtitulo=self._sub_docente(f"Resumen de asistencia de {nombre_mes}"),
+            cabecera=self._cab_docente() + [("Periodo", nombre_mes), ("Alumnos", len(filas))],
+            resumen=resumen, pesos=[34, 10, 9, 8, 11, 11, 10, 9],
+        )
 
     def pagina_reportar_incidencia(self):
         sec = self.seccion(self.contenido, "Reportar incidencia")
@@ -9847,11 +10259,39 @@ class PanelDocente:
         if not alumnos:
             tk.Label(box, text="No hay alumnos.", bg=self.WHITE, fg=texto_legible_sobre(self.WHITE)).pack(anchor="w")
             return
-        opts = {f"{a[0]} · {a[1]} ({a[2]})": a[0] for a in alumnos}
-        alumno_var = tk.StringVar(value=next(iter(opts)))
+        opts = {f"{a[1]} ({a[2]}) · ID {a[0]}": a[0] for a in alumnos}
+        todas = list(opts)
+        alumno_var = tk.StringVar(value=todas[0])
         fg_l = texto_legible_sobre(self.WHITE)
-        tk.Label(box, text="Alumno", bg=self.WHITE, fg=fg_l, font=("Segoe UI", 8, "bold")).pack(anchor="w")
-        ttk.Combobox(box, textvariable=alumno_var, values=list(opts), state="readonly").pack(fill="x", pady=(2, 8))
+
+        tk.Label(box, text="🔍 Buscar alumno (escribe nombre, apellido o ID)", bg=self.WHITE, fg=fg_l, font=("Segoe UI", 8, "bold")).pack(anchor="w")
+        var_busq = tk.StringVar()
+        ent_busq = tk.Entry(
+            box, textvariable=var_busq, font=("Segoe UI", 9), bg=self.WHITE, fg=fg_l, insertbackground=fg_l,
+            relief="flat", highlightthickness=1, highlightbackground=self.BORDER, highlightcolor=self.PURPLE, bd=0,
+        )
+        ent_busq.pack(fill="x", ipady=5, pady=(2, 2))
+        lbl_res = tk.Label(box, text=f"{len(todas)} alumno(s)", bg=self.WHITE, fg=self.MUTED, font=("Segoe UI", 8))
+        lbl_res.pack(anchor="w")
+
+        tk.Label(box, text="Alumno", bg=self.WHITE, fg=fg_l, font=("Segoe UI", 8, "bold")).pack(anchor="w", pady=(6, 0))
+        combo_al = ttk.Combobox(box, textvariable=alumno_var, values=todas, state="readonly")
+        combo_al.pack(fill="x", pady=(2, 8))
+
+        def filtrar(*_args):
+            q = _sin_acentos(var_busq.get()).casefold().strip()
+            vals = [t for t in todas if q in _sin_acentos(t).casefold()] if q else todas
+            combo_al["values"] = vals
+            if vals:
+                if alumno_var.get() not in vals:
+                    alumno_var.set(vals[0])
+                lbl_res.configure(text=f"{len(vals)} coincidencia(s)" if q else f"{len(todas)} alumno(s)", fg=self.MUTED)
+            else:
+                alumno_var.set("")
+                lbl_res.configure(text="Sin coincidencias", fg=self.RED)
+
+        var_busq.trace_add("write", filtrar)
+        ent_busq.bind("<Return>", lambda e: combo_al.focus_set())
 
         datos = [("Tipo", "", None), ("Descripción", "", None)]
         controles = {}
@@ -9874,6 +10314,9 @@ class PanelDocente:
 
         def guardar():
             alumno_id = opts.get(alumno_var.get())
+            if alumno_id is None:
+                messagebox.showwarning("Selecciona un alumno", "Busca y selecciona un alumno de la lista.")
+                return
             tipo = controles["Tipo"].get().strip()
             desc = controles["Descripción"].get().strip()
             if not tipo or not desc:
@@ -9902,7 +10345,7 @@ class PanelDocente:
         self.colores_personalizados = dict(nuevos_colores)
         self.actualizar_colores()
         self.configurar_estilos()
-        self.crear_panel("Resumen del Grupo")
+        self.crear_panel("Configuración")
 
     def pagina_resumen_grupo(self):
         sec_col = self.seccion(self.contenido, "Personalización de colores del docente (MySQL)")
@@ -9914,7 +10357,10 @@ class PanelDocente:
         sec = self.seccion(self.contenido, "Estadísticas del Grupo")
         sec.pack(fill="both", padx=18, pady=6)
         box = sec.body
-        self.boton(box, "⬇ Exportar reporte del grupo (CSV)", self.exportar_reporte_grupo, self.GOLD, "#FFFFFF").pack(anchor="e", pady=(0, 6))
+        barra_rep = tk.Frame(box, bg=self.WHITE)
+        barra_rep.pack(fill="x", pady=(0, 6))
+        self.boton(barra_rep, "🖨 Imprimir reporte mensual", lambda: self.exportar_reporte_grupo("imprimir"), self.DARK, self.TEXT_NAV).pack(side="right")
+        self.boton(barra_rep, "📄 Reporte del grupo (PDF)", lambda: self.exportar_reporte_grupo("exportar"), self.GOLD, "#FFFFFF").pack(side="right", padx=(0, 6))
         alumnos = self.obtener_alumnos_docente()
         total = len(alumnos)
         con_faltas = sum(1 for a in alumnos if a[4] >= UMBRAL_FALTAS)
