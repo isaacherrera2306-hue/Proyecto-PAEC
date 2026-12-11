@@ -1,0 +1,116 @@
+================================================================================
+PRIMARIA NEZAHUALCÓYOTL — Despliegue en red local (servidor + clientes)
+================================================================================
+
+ESCENARIO
+---------
+1) PC FIJA (SERVIDOR): MySQL + (opcional) misma aplicación
+2) Laptop del DIRECTOR: aplicación cliente
+3) PCs de DOCENTES: aplicación cliente
+Todas en la MISMA red WiFi/cableada.
+
+
+--------------------------------------------------------------------------------
+A) ¿LA APLICACIÓN YA ESTÁ LISTA PARA RED?
+--------------------------------------------------------------------------------
+SÍ en lo esencial:
+
+  [OK] Toda la información vive en MySQL (una sola base compartida).
+  [OK] Botón "⚙ Servidor" en el login para poner IP del servidor.
+  [OK] Guarda config_bd.json en cada equipo (host, puerto, usuario, clave).
+  [OK] Prueba de conexión y aviso "Servidor en línea / Sin conexión".
+  [OK] Evidencias de justificantes se guardan en MySQL (BLOB) → se ven en red.
+  [OK] El .exe empaquetado escribe config junto al programa (no en carpeta temporal).
+
+PENDIENTE / RECOMENDADO antes de producción:
+
+  [!] Configurar MySQL para aceptar conexiones de la red (ver sección C).
+  [!] Firewall de Windows: abrir puerto 3306 en el SERVIDOR.
+  [!] Cambiar contraseña del director (hoy: usuario director / 1234).
+  [!] Cartas compromiso PDF: se guardan en carpeta LOCAL de quien las genera;
+      en otra PC puede no abrir el archivo (el registro en BD sí se ve).
+      Mitigación: generar/abrir cartas en el mismo equipo, o compartir carpeta.
+  [!] IP fija o reserva DHCP para el servidor (para que no cambie la IP).
+
+
+--------------------------------------------------------------------------------
+B) EMPAQUETAR EJECUTABLE E INSTALADOR
+--------------------------------------------------------------------------------
+Requisitos en la PC de desarrollo:
+  - Python 3.10+ con pip
+  - Inno Setup 6 (https://jrsoftware.org/isinfo.php) para el instalador
+
+Pasos:
+  1) Abrir CMD en la carpeta Proyecto-PAEC
+  2) Ejecutar:  build_exe.bat
+       → genera:  dist\PrimariaNezahualcoyotl\PrimariaNezahualcoyotl.exe
+  3) Abrir:  installer\paec_setup.iss  con Inno Setup → Compile
+       → genera:  dist_installer\PrimariaNezahualcoyotl_Setup_1.0.exe
+
+Instalar ese Setup en: servidor (opcional), laptop dirección y cada docente.
+
+
+--------------------------------------------------------------------------------
+C) PREPARAR EL SERVIDOR (PC FIJA)
+--------------------------------------------------------------------------------
+1) Instalar MySQL Server 8.x (o MariaDB compatible).
+2) Anotar usuario y contraseña (recomendado crear usuario dedicado, no solo root):
+
+     CREATE USER 'paec'@'%' IDENTIFIED BY 'TU_CLAVE_SEGURA';
+     GRANT ALL PRIVILEGES ON primaria_nezahualcoyotl_db.* TO 'paec'@'%';
+     GRANT ALL PRIVILEGES ON *.* TO 'paec'@'%' WITH GRANT OPTION;
+     -- (el WITH GRANT OPTION / *.* solo si la app debe poder crear la BD la 1ª vez)
+     FLUSH PRIVILEGES;
+
+3) Permitir conexiones remotas en my.ini / my.cnf:
+     bind-address = 0.0.0.0
+
+   Reiniciar servicio MySQL.
+
+4) Firewall de Windows (en el SERVIDOR):
+     Regla de entrada TCP puerto 3306 (solo red privada / local).
+
+5) Anotar la IP local del servidor (ej. 192.168.1.50).
+   En la app, el login muestra "IP de este equipo" al abrir ⚙ Servidor.
+
+6) En el servidor, config_bd.json → host: localhost
+   (o abrir la app → ⚙ Servidor → localhost → Probar → Guardar).
+
+7) Abrir la app una vez en el servidor para que cree la BD y tablas.
+
+
+--------------------------------------------------------------------------------
+D) CONFIGURAR CLIENTES (DIRECTOR Y DOCENTES)
+--------------------------------------------------------------------------------
+1) Instalar PrimariaNezahualcoyotl_Setup_1.0.exe
+2) Abrir la app → ajustes de red (ocultos):
+     Ctrl+Alt+S  ó  Ctrl+Shift+clic en "Online/Offline"  ó  5 clics rápidos en ese texto
+3) Servidor (IP): 192.168.x.x   (la del PC fijo)
+   Puerto: 3306
+   Usuario / contraseña MySQL: los del servidor
+4) "Probar conexión" → debe decir Conectado
+5) "Guardar y aplicar"
+6) Iniciar sesión (director o docente)
+
+
+--------------------------------------------------------------------------------
+E) PRUEBA RÁPIDA DE QUE TODO COMPARTE DATOS
+--------------------------------------------------------------------------------
+1) En un docente: marcar una falta / incidencia.
+2) En dirección (otra PC): refrescar / cambiar de pantalla → debe verse.
+3) Login debe mostrar "Servidor en línea · IP:3306".
+
+
+--------------------------------------------------------------------------------
+F) COPIAS DE SEGURIDAD (IMPORTANTE)
+--------------------------------------------------------------------------------
+En el SERVIDOR, respaldar periódicamente la base:
+
+  mysqldump -u paec -p primaria_nezahualcoyotl_db > respaldo_paec_YYYYMMDD.sql
+
+Guardar el .sql en USB / nube de la escuela.
+
+
+================================================================================
+Fin de la guía
+================================================================================

@@ -1,0 +1,34 @@
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+*.pyo
+.Python
+*.egg-info/
+.venv/
+venv/
+env/
+
+# PyInstaller / builds
+build/
+dist/
+dist_installer/
+*.exe
+!installer/**
+
+# Runtime / datos locales
+*.db
+*.sqlite
+*.sqlite3
+paec_local.db
+config_bd.json
+campanas_vistas.json
+evidencias_justificantes/
+
+# IDE / SO
+.idea/
+.vscode/
+*.log
+Thumbs.db
+Desktop.ini
+.DS_Store
