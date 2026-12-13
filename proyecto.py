@@ -9849,12 +9849,16 @@ class PanelDireccion:
 
             fila_chks = tk.Frame(chk_frame, bg=self.WHITE)
             fila_chks.pack(fill="x")
-            for texto_c, var_c in [
+            # Cuadrícula de 2 columnas: los 4 motivos siempre quedan visibles,
+            # sin importar el ancho de la ventana.
+            fila_chks.grid_columnconfigure(0, weight=1, uniform="motivos_carta")
+            fila_chks.grid_columnconfigure(1, weight=1, uniform="motivos_carta")
+            for idx_c, (texto_c, var_c) in enumerate([
                 ("Inasistencias frecuentes", var_inasist),
                 ("Retardos reiterados", var_retard),
                 ("Incidencia de convivencia / conducta", var_cond),
                 ("Situación de salud o seguimiento especial", var_salud),
-            ]:
+            ]):
                 tk.Checkbutton(
                     fila_chks,
                     text=texto_c,
@@ -9865,7 +9869,8 @@ class PanelDireccion:
                     activebackground=self.WHITE,
                     activeforeground=fg_main,
                     font=("Segoe UI", 8, "bold"),
-                ).pack(side="left", padx=(0, 10))
+                    anchor="w",
+                ).grid(row=idx_c // 2, column=idx_c % 2, sticky="w", padx=(0, 10), pady=1)
 
             comp_familia_def = (
                 "1. Favorecer la puntualidad y asistencia regular del alumno/a, notificando oportunamente "
