@@ -1,10 +1,11 @@
 # -*- mode: python ; coding: utf-8 -*-
 # Empaqueta la app en una carpeta (onedir) lista para Inno Setup.
 # Uso:  pyinstaller PrimariaNezahualcoyotl.spec
+# Todo va dentro del Setup.exe (deps + assets/glosario). El PC destino NO necesita pip.
 
 import os
 
-from PyInstaller.utils.hooks import collect_data_files, collect_submodules
+from PyInstaller.utils.hooks import collect_data_files, collect_dynamic_libs, collect_submodules
 
 block_cipher = None
 ROOT = os.path.abspath(SPECPATH)
@@ -14,7 +15,9 @@ if not os.path.isdir(ASSETS_DIR):
     ASSETS_DIR = os.path.normpath(os.path.join(ROOT, "..", "assets"))
 
 datas = []
+binaries = []
 if os.path.isdir(ASSETS_DIR):
+    # Incluye logo + assets/glosario/*.pdf
     datas.append((ASSETS_DIR, "assets"))
 
 # Ejemplo de config (el instalador/cliente creará el suyo real)
@@ -35,24 +38,64 @@ try:
 except Exception:
     pass
 
+# PyMuPDF (visor del Glosario): DLL + extensiones .pyd embebidas en el instalador
+try:
+    binaries += collect_dynamic_libs("pymupdf")
+except Exception:
+    pass
+try:
+    import pymupdf as _pymupdf_pkg
+    _pymupdf_dir = os.path.dirname(_pymupdf_pkg.__file__)
+    for _name in ("_mupdf.pyd", "_extra.pyd", "mupdfcpp64.dll"):
+        _path = os.path.join(_pymupdf_dir, _name)
+        if os.path.isfile(_path):
+            binaries.append((_path, "pymupdf"))
+except Exception:
+    pass
+
+hidden = [
+    "mysql.connector",
+    "mysql.connector.locales",
+    "mysql.connector.locales.eng",
+    "mysql.connector.locales.eng.client_error",
+    "mysql.connector.plugins.mysql_native_password",
+    "mysql.connector.plugins.caching_sha2_password",
+    "openpyxl",
+    "PIL",
+    "PIL.Image",
+    "PIL.ImageTk",
+    "PIL.ImageDraw",
+    "fitz",
+    "pymupdf",
+    "pymupdf.mupdf",
+    "pymupdf.extra",
+    "pymupdf._mupdf",
+    "pymupdf._extra",
+    "pymupdf.utils",
+    "pymupdf.table",
+]
+try:
+    hidden += collect_submodules("mysql.connector.locales")
+except Exception:
+    pass
+try:
+    hidden += collect_submodules("pymupdf")
+except Exception:
+    pass
+# Quitar duplicados preservando orden
+_seen = set()
+hiddenimports = []
+for _h in hidden:
+    if _h not in _seen:
+        _seen.add(_h)
+        hiddenimports.append(_h)
+
 a = Analysis(
     ["proyecto.py"],
     pathex=[ROOT],
-    binaries=[],
+    binaries=binaries,
     datas=datas,
-    hiddenimports=[
-        "mysql.connector",
-        "mysql.connector.locales",
-        "mysql.connector.locales.eng",
-        "mysql.connector.locales.eng.client_error",
-        "mysql.connector.plugins.mysql_native_password",
-        "mysql.connector.plugins.caching_sha2_password",
-        "openpyxl",
-        "PIL",
-        "PIL.Image",
-        "PIL.ImageTk",
-        "PIL.ImageDraw",
-    ] + collect_submodules("mysql.connector.locales"),
+    hiddenimports=hiddenimports,
     hookspath=[],
     hooksconfig={},
     runtime_hooks=[],

@@ -7,9 +7,16 @@ echo  Primaria Nezahualcoyotl - Instalador
 echo ========================================
 echo.
 
+echo Instalando dependencias SOLO en esta PC de build (van empaquetadas en el Setup)...
 python -m pip install -r requirements.txt
 if errorlevel 1 (
-  echo ERROR: no se pudieron instalar dependencias.
+  echo ERROR: no se pudieron instalar dependencias de compilacion.
+  pause
+  exit /b 1
+)
+python -c "import fitz, PIL, mysql.connector, openpyxl; print('OK deps visor/PDF:', fitz.__doc__ and 'pymupdf')"
+if errorlevel 1 (
+  echo ERROR: falta pymupdf/Pillow/mysql/openpyxl en esta PC de build.
   pause
   exit /b 1
 )

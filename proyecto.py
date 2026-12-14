@@ -388,6 +388,10 @@ def _mostrar_contenido_canvas(app):
 
 def _limpiar_contenido_pagina(app):
     """Destruye hijos del área de contenido sin dejar basura visual."""
+    try:
+        _cerrar_doc_glosario(app)
+    except Exception:
+        pass
     contenido = getattr(app, "contenido", None)
     if contenido is None:
         return
@@ -577,20 +581,127 @@ def verificar_password(clave_plana, guardado):
 
 
 def maximizar_ventana(root):
-    """Ajusta y maximiza la ventana para ocupar toda la pantalla disponible."""
+    """Maximiza respetando la barra de tareas (evita cortar el pie en laptops)."""
+    # Preferir maximizado nativo: usa el área de trabajo, no toda la pantalla física
     try:
-        sw = root.winfo_screenwidth()
-        sh = root.winfo_screenheight()
-        root.geometry(f"{sw}x{sh}+0+0")
+        root.state("zoomed")
+        return
     except tk.TclError:
         pass
     try:
-        root.state("zoomed")
+        root.attributes("-zoomed", True)
+        return
     except tk.TclError:
+        pass
+    try:
+        sw = int(root.winfo_screenwidth() or 1280)
+        sh = int(root.winfo_screenheight() or 720)
+        # Deja margen inferior por si no hay maximizado real (taskbar)
+        root.geometry(f"{sw}x{max(480, sh - 48)}+0+0")
+    except tk.TclError:
+        pass
+
+
+def _altura_ventana_efectiva(app):
+    """Alto útil de la ventana (o de la pantalla si aún no está medida)."""
+    try:
+        h = int(app.root.winfo_height() or 0)
+    except tk.TclError:
+        h = 0
+    if h < 120:
         try:
-            root.attributes("-zoomed", True)
+            h = int(app.root.winfo_screenheight() or 800)
+        except tk.TclError:
+            h = 800
+    return h
+
+
+def _menu_lateral_denso(app):
+    """True en pantallas bajas o modo compacto: reduce paddings del menú."""
+    return bool(getattr(app, "compacto", False)) or _altura_ventana_efectiva(app) < 760
+
+
+def _contenedor_nav_scrolleable(menu, bg):
+    """Zona media del menú lateral: secciones con scroll si no caben en altura."""
+    wrap = tk.Frame(menu, bg=bg)
+    wrap.pack(side="top", fill="both", expand=True)
+    canvas = tk.Canvas(wrap, bg=bg, highlightthickness=0, bd=0)
+    canvas.pack(side="left", fill="both", expand=True)
+    inner = tk.Frame(canvas, bg=bg)
+    win_id = canvas.create_window((0, 0), window=inner, anchor="nw")
+
+    def _sync_scroll(_event=None):
+        try:
+            canvas.configure(scrollregion=canvas.bbox("all"))
+            canvas.itemconfigure(win_id, width=max(1, int(canvas.winfo_width() or 1)))
         except tk.TclError:
             pass
+
+    def _on_wheel(event):
+        try:
+            if not canvas.winfo_exists():
+                return
+            delta = int(getattr(event, "delta", 0) or 0)
+            if delta:
+                canvas.yview_scroll(int(-1 * (delta / 120)), "units")
+            elif getattr(event, "num", None) == 4:
+                canvas.yview_scroll(-1, "units")
+            elif getattr(event, "num", None) == 5:
+                canvas.yview_scroll(1, "units")
+        except tk.TclError:
+            pass
+
+    def _bind_rueda(widget):
+        widget.bind("<MouseWheel>", _on_wheel)
+        widget.bind("<Button-4>", _on_wheel)
+        widget.bind("<Button-5>", _on_wheel)
+        for hijo in widget.winfo_children():
+            _bind_rueda(hijo)
+
+    inner.bind("<Configure>", _sync_scroll)
+    canvas.bind("<Configure>", _sync_scroll)
+    wrap._nav_canvas = canvas
+    wrap._nav_inner = inner
+    wrap._bind_rueda_nav = lambda: _bind_rueda(inner)
+    # Devuelve (inner para ítems, wrap para activar rueda al final)
+    return inner, wrap
+
+
+def _montar_pie_cerrar_sesion(app, menu, comando):
+    """Pie fijo del menú: Cerrar sesión siempre visible aunque no quepan las secciones."""
+    navy = getattr(app, "NAVY", "#0F172A")
+    dark = getattr(app, "DARK", "#1E293B")
+    red = getattr(app, "RED", "#DC2626")
+    red_dark = getattr(app, "RED_DARK", "#B91C1C")
+    denso = _menu_lateral_denso(app)
+    pie = tk.Frame(menu, bg=navy)
+    pie.pack(side="bottom", fill="x")
+    tk.Frame(pie, bg=dark, height=1).pack(fill="x", padx=12, pady=(4, 6 if denso else 8))
+    if not getattr(app, "compacto", False):
+        tk.Label(
+            pie,
+            text="CUENTA",
+            bg=navy,
+            fg=azul_claro_menu(navy, "acento"),
+            font=("Segoe UI", 8, "bold"),
+        ).pack(anchor="w", padx=18, pady=(0, 2 if denso else 4))
+    btn_salir = app.boton(
+        pie,
+        "⏻" if getattr(app, "compacto", False) else "⏻  Cerrar sesión",
+        comando,
+        red,
+        "#FFFFFF",
+        False,
+    )
+    btn_salir.configure(
+        font=("Segoe UI", 10 if getattr(app, "compacto", False) else 11, "bold"),
+        activebackground=red_dark,
+        activeforeground="#FFFFFF",
+        pady=8 if denso else 10,
+    )
+    btn_salir.pack(fill="x", padx=10, pady=(0, 10 if denso else 14))
+    app._btn_cerrar_sesion = btn_salir
+    return pie
 
 
 _CLAVES_PALETA_UI = (
@@ -3038,6 +3149,11 @@ def crear_barra_campanas_semaforo(app, parent, grupos_filtro=None):
                 queda = [r for r in filas_refs if str(r[0]) != sid]
                 marcar_campana_vista(lun, c, queda, grupos_filtro)
                 _quitar_fila_ui(fila_frame, sid)
+                if hasattr(app, "_refrescar_dashboard_inicio_live"):
+                    try:
+                        app._refrescar_dashboard_inicio_live()
+                    except Exception:
+                        pass
 
             def _pintar_filas(datos):
                 for w in lista_box.winfo_children():
@@ -4258,6 +4374,282 @@ def abrir_pdf(ruta):
         return False
 
 
+# ----------------------------------------------------------
+# Glosario bilingüe (visor PDF interno)
+# pymupdf/fitz se empaqueta en el Setup; el PC destino no necesita pip.
+# ----------------------------------------------------------
+try:
+    import fitz as _FITZ_GLOSARIO  # PyMuPDF (incluido en el instalador)
+except ImportError:
+    _FITZ_GLOSARIO = None
+
+GLOSARIO_ARCHIVOS = (
+    ("Español", "glosario_espanol.pdf"),
+    ("Inglés", "glosario_ingles.pdf"),
+)
+
+
+def _ruta_glosario_pdf(nombre_archivo):
+    """Busca el PDF del glosario en recursos embebidos o junto al proyecto."""
+    candidatos = [
+        os.path.join(DIR_RECURSOS, "assets", "glosario", nombre_archivo),
+        os.path.join(BASE_DIR, "assets", "glosario", nombre_archivo),
+        os.path.join(os.path.dirname(BASE_DIR), "assets", "glosario", nombre_archivo),
+    ]
+    for ruta in candidatos:
+        if os.path.isfile(ruta):
+            return ruta
+    return candidatos[0]
+
+
+def _cerrar_doc_glosario(app):
+    doc = getattr(app, "_glosario_doc", None)
+    if doc is not None:
+        try:
+            doc.close()
+        except Exception:
+            pass
+    app._glosario_doc = None
+    app._glosario_ruta = None
+
+
+def montar_pagina_glosario_bilingue(app):
+    """Página compartida Dirección/Docente: cambia entre PDF ES/EN con visor interno."""
+    from PIL import Image, ImageTk
+
+    fitz = _FITZ_GLOSARIO
+
+    pad = 10 if getattr(app, "compacto", False) else 18
+    _cerrar_doc_glosario(app)
+
+    sec = app.seccion(app.contenido, "Glosario bilingüe · consulta dentro del sistema")
+    sec.pack(fill="both", expand=True, padx=pad, pady=(14, 10))
+    box = sec.body
+
+    tk.Label(
+        box,
+        text="Selecciona el idioma del glosario. Puedes navegar páginas y ampliar sin salir de la aplicación.",
+        bg=app.WHITE,
+        fg=app.MUTED,
+        font=("Segoe UI", 9),
+        wraplength=max(260, app._ancho_area_contenido() - 80),
+        justify="left",
+    ).pack(anchor="w", pady=(0, 10))
+
+    estado = {
+        "idioma": "Español",
+        "pagina": 0,
+        "zoom": 1.45,  # un poco más grande por defecto
+        "photo": None,
+        "img_w": 0,
+        "img_h": 0,
+    }
+
+    barra = tk.Frame(box, bg=app.WHITE)
+    barra.pack(fill="x", pady=(0, 8))
+    btns_idioma = {}
+
+    tools = tk.Frame(box, bg=app.WHITE)
+    tools.pack(fill="x", pady=(0, 8))
+    lbl_pag = tk.Label(tools, text="Página —", bg=app.WHITE, fg=texto_legible_sobre(app.WHITE), font=("Segoe UI", 9, "bold"))
+    lbl_pag.pack(side="left")
+    lbl_zoom = tk.Label(tools, text="145%", bg=app.WHITE, fg=app.MUTED, font=("Segoe UI", 8, "bold"))
+    lbl_zoom.pack(side="right")
+
+    visor_wrap = tk.Frame(box, bg=app.BG, highlightbackground=app.BORDER, highlightthickness=1)
+    visor_wrap.pack(fill="both", expand=True)
+    canvas = tk.Canvas(visor_wrap, bg=app.BG, highlightthickness=0, bd=0, height=560)
+    vsb = ttk.Scrollbar(visor_wrap, orient="vertical", command=canvas.yview)
+    hsb = ttk.Scrollbar(visor_wrap, orient="horizontal", command=canvas.xview)
+    canvas.configure(yscrollcommand=vsb.set, xscrollcommand=hsb.set)
+    vsb.pack(side="right", fill="y")
+    hsb.pack(side="bottom", fill="x")
+    canvas.pack(side="left", fill="both", expand=True)
+    # Ancla superior-centro para centrar horizontalmente
+    img_id = canvas.create_image(0, 12, anchor="n")
+
+    def _ruta_actual():
+        for nombre, archivo in GLOSARIO_ARCHIVOS:
+            if nombre == estado["idioma"]:
+                return _ruta_glosario_pdf(archivo)
+        return _ruta_glosario_pdf(GLOSARIO_ARCHIVOS[0][1])
+
+    def _asegurar_doc():
+        ruta = _ruta_actual()
+        if not os.path.isfile(ruta):
+            return None, ruta
+        if fitz is None:
+            return None, ruta
+        if getattr(app, "_glosario_ruta", None) != ruta or getattr(app, "_glosario_doc", None) is None:
+            _cerrar_doc_glosario(app)
+            try:
+                app._glosario_doc = fitz.open(ruta)
+                app._glosario_ruta = ruta
+            except Exception:
+                app._glosario_doc = None
+                app._glosario_ruta = None
+                return None, ruta
+        return app._glosario_doc, ruta
+
+    def _centrar_en_canvas():
+        """Coloca la página centrada en el ancho visible del visor."""
+        try:
+            canvas.update_idletasks()
+            cw = max(1, int(canvas.winfo_width() or 1))
+            ch = max(1, int(canvas.winfo_height() or 1))
+            iw = int(estado.get("img_w") or 0)
+            ih = int(estado.get("img_h") or 0)
+            if iw <= 0 or ih <= 0:
+                return
+            # Con anchor="n": x = centro horizontal
+            x = max(iw // 2 + 12, cw // 2)
+            y = 12
+            canvas.coords(img_id, x, y)
+            region_w = max(cw, iw + 24)
+            region_h = max(ch, ih + 24)
+            canvas.configure(scrollregion=(0, 0, region_w, region_h))
+        except tk.TclError:
+            pass
+
+    def _pintar():
+        doc, ruta = _asegurar_doc()
+        canvas.delete("msg")
+        if doc is None:
+            canvas.itemconfigure(img_id, image="")
+            estado["photo"] = None
+            estado["img_w"] = estado["img_h"] = 0
+            msg = (
+                "No se encontró el archivo del glosario en esta instalación.\n"
+                "Reinstala con el Setup oficial o usa «Abrir externo» si el PDF está en el equipo."
+                if not os.path.isfile(ruta)
+                else "El visor interno no está disponible en esta instalación.\n"
+                "Usa «Abrir externo» o reinstala el programa con el Setup completo."
+            )
+            canvas.create_text(
+                max(24, int(canvas.winfo_width() or 400) // 2),
+                24,
+                anchor="n",
+                text=msg,
+                fill=app.MUTED,
+                font=("Segoe UI", 10),
+                width=max(200, int(canvas.winfo_width() or 400) - 40),
+                tags="msg",
+                justify="center",
+            )
+            lbl_pag.configure(text="Página —")
+            canvas.configure(scrollregion=(0, 0, 400, 200))
+            return
+        total = max(1, int(doc.page_count or 1))
+        estado["pagina"] = max(0, min(int(estado["pagina"]), total - 1))
+        try:
+            page = doc.load_page(estado["pagina"])
+            mat = fitz.Matrix(estado["zoom"], estado["zoom"])
+            pix = page.get_pixmap(matrix=mat, alpha=False)
+            modo = "RGB" if pix.n < 4 else "RGBA"
+            img = Image.frombytes(modo, (pix.width, pix.height), pix.samples)
+            photo = ImageTk.PhotoImage(img)
+            estado["photo"] = photo
+            estado["img_w"] = int(pix.width)
+            estado["img_h"] = int(pix.height)
+            app._glosario_photo = photo  # evita GC
+            canvas.itemconfigure(img_id, image=photo)
+            _centrar_en_canvas()
+            canvas.yview_moveto(0)
+            canvas.xview_moveto(0)
+        except Exception as e:
+            canvas.itemconfigure(img_id, image="")
+            estado["img_w"] = estado["img_h"] = 0
+            canvas.create_text(
+                max(24, int(canvas.winfo_width() or 400) // 2),
+                24,
+                anchor="n",
+                text=f"No se pudo renderizar la página:\n{e}",
+                fill=app.MUTED,
+                font=("Segoe UI", 10),
+                tags="msg",
+                justify="center",
+            )
+        lbl_pag.configure(text=f"Página {estado['pagina'] + 1} / {total}")
+        lbl_zoom.configure(text=f"{int(round(estado['zoom'] * 100))}%")
+        _actualizar_btns_idioma()
+
+    def _actualizar_btns_idioma():
+        for nombre, btn in btns_idioma.items():
+            activo = nombre == estado["idioma"]
+            try:
+                btn.configure(
+                    bg=app.PURPLE if activo else app.BG,
+                    fg=texto_legible_sobre(app.PURPLE) if activo else texto_legible_sobre(app.BG),
+                )
+            except tk.TclError:
+                pass
+
+    def _cambiar_idioma(nombre):
+        if estado["idioma"] == nombre:
+            return
+        estado["idioma"] = nombre
+        estado["pagina"] = 0
+        _pintar()
+
+    def _pagina(delta):
+        estado["pagina"] = int(estado["pagina"]) + int(delta)
+        _pintar()
+
+    def _zoom(factor):
+        estado["zoom"] = max(0.7, min(2.8, float(estado["zoom"]) * float(factor)))
+        _pintar()
+
+    def _abrir_externo():
+        ruta = _ruta_actual()
+        if not os.path.isfile(ruta):
+            messagebox.showerror("Glosario", f"No se encontró el archivo:\n{ruta}", parent=app.root)
+            return
+        abrir_pdf(ruta)
+
+    for nombre, _archivo in GLOSARIO_ARCHIVOS:
+        btn = app.boton(
+            barra,
+            f"📘 {nombre}" if nombre == "Español" else f"📗 {nombre}",
+            lambda n=nombre: _cambiar_idioma(n),
+            app.BG,
+            texto_legible_sobre(app.BG),
+            True,
+        )
+        btn.pack(side="left", padx=(0, 8))
+        btns_idioma[nombre] = btn
+
+    app.boton(barra, "Abrir externo", _abrir_externo, app.TEAL, texto_legible_sobre(app.TEAL), True).pack(side="right")
+
+    app.boton(tools, "◀ Anterior", lambda: _pagina(-1), app.BG, texto_legible_sobre(app.BG), True).pack(side="left", padx=(12, 4))
+    app.boton(tools, "Siguiente ▶", lambda: _pagina(1), app.BG, texto_legible_sobre(app.BG), True).pack(side="left", padx=4)
+    app.boton(tools, "−", lambda: _zoom(1 / 1.2), app.BG, texto_legible_sobre(app.BG), True).pack(side="right", padx=(4, 8))
+    app.boton(tools, "+", lambda: _zoom(1.2), app.BG, texto_legible_sobre(app.BG), True).pack(side="right", padx=4)
+
+    def _wheel(event):
+        try:
+            if event.state & 0x0004:  # Ctrl + rueda = zoom
+                _zoom(1.1 if event.delta > 0 else 1 / 1.1)
+                return
+            if event.delta:
+                canvas.yview_scroll(int(-1 * (event.delta / 120)), "units")
+            elif getattr(event, "num", None) == 4:
+                canvas.yview_scroll(-1, "units")
+            elif getattr(event, "num", None) == 5:
+                canvas.yview_scroll(1, "units")
+        except tk.TclError:
+            pass
+
+    def _on_resize_canvas(_event=None):
+        _centrar_en_canvas()
+
+    canvas.bind("<MouseWheel>", _wheel)
+    canvas.bind("<Button-4>", _wheel)
+    canvas.bind("<Button-5>", _wheel)
+    canvas.bind("<Configure>", _on_resize_canvas)
+    app._glosario_estado = estado
+    app.root.after(80, _pintar)
+
+
 def imprimir_pdf(ruta):
     """Envía el PDF a la impresora predeterminada (o lo abre si el sistema no lo permite)."""
     try:
@@ -5153,6 +5545,8 @@ class PanelDireccion:
     def _etiqueta_nav_corta(self, label):
         if label == "Gestión Docentes, Alumnos y Grupos" and getattr(self, "_modo_layout_act", "lg") != "lg":
             return "Gestión D·A·G"
+        if label == "Glosario Bilingüe" and getattr(self, "_modo_layout_act", "lg") != "lg":
+            return "Glosario"
         return label
 
     def detectar_tamano(self, event):
@@ -6122,6 +6516,11 @@ class PanelDireccion:
         self.menu.pack(side="left", fill="y")
         self.menu.pack_propagate(False)
 
+        # Pie primero (side=bottom): Cerrar sesión siempre visible en laptops bajas
+        _montar_pie_cerrar_sesion(self, self.menu, self.cerrar_sesion)
+        denso = _menu_lateral_denso(self)
+        pad_brand = 10 if denso else 16
+
         if self.compacto:
             tk.Label(
                 self.menu,
@@ -6129,34 +6528,41 @@ class PanelDireccion:
                 bg=self.PURPLE,
                 fg=texto_legible_sobre(self.PURPLE),
                 font=("Segoe UI", 12, "bold"),
-                pady=10,
-            ).pack(fill="x", padx=8, pady=14)
+                pady=8 if denso else 10,
+            ).pack(side="top", fill="x", padx=8, pady=10 if denso else 14)
         else:
-            brand = tk.Frame(self.menu, bg=self.NAVY, padx=16, pady=16)
-            brand.pack(fill="x")
+            brand = tk.Frame(self.menu, bg=self.NAVY, padx=pad_brand, pady=pad_brand)
+            brand.pack(side="top", fill="x")
             tk.Label(brand, text="PRIMARIA", bg=self.NAVY, fg=azul_claro_menu(self.NAVY, "acento"), font=("Segoe UI", 9, "bold")).pack(anchor="w")
-            tk.Label(brand, text="Nezahualcóyotl", bg=self.NAVY, fg=self.TEXT_NAV, font=("Segoe UI", 14, "bold")).pack(anchor="w")
+            tk.Label(brand, text="Nezahualcóyotl", bg=self.NAVY, fg=self.TEXT_NAV, font=("Segoe UI", 13 if denso else 14, "bold")).pack(anchor="w")
             tk.Label(
                 brand,
                 text=getattr(self, "nombre_usuario", DIRECTOR_NOMBRE),
                 bg=self.NAVY,
                 fg=self.TEXT_NAV,
-                font=("Segoe UI", 10, "bold"),
+                font=("Segoe UI", 9 if denso else 10, "bold"),
                 wraplength=210,
                 justify="left",
-            ).pack(anchor="w", pady=(10, 0))
+            ).pack(anchor="w", pady=(6 if denso else 10, 0))
             tk.Label(
                 brand,
                 text=f"Rol: {getattr(self, 'rol_usuario', DIRECTOR_ROL)}",
                 bg=self.NAVY,
                 fg=azul_claro_menu(self.NAVY, "suave"),
-                font=("Segoe UI", 9),
+                font=("Segoe UI", 8 if denso else 9),
             ).pack(anchor="w", pady=(2, 0))
 
-        tk.Frame(self.menu, bg=self.DARK, height=1).pack(fill="x", padx=14, pady=(0, 10))
+        tk.Frame(self.menu, bg=self.DARK, height=1).pack(side="top", fill="x", padx=14, pady=(0, 6 if denso else 10))
 
+        nav_host, nav_wrap = _contenedor_nav_scrolleable(self.menu, self.NAVY)
         if not self.compacto:
-            tk.Label(self.menu, text="SECCIONES", bg=self.NAVY, fg=azul_claro_menu(self.NAVY, "acento"), font=("Segoe UI", 8, "bold")).pack(anchor="w", padx=18, pady=(2, 6))
+            tk.Label(
+                nav_host,
+                text="SECCIONES",
+                bg=self.NAVY,
+                fg=azul_claro_menu(self.NAVY, "acento"),
+                font=("Segoe UI", 8, "bold"),
+            ).pack(anchor="w", padx=18, pady=(2, 4 if denso else 6))
 
         nav = [
             ("⌂", "Inicio"),
@@ -6168,15 +6574,17 @@ class PanelDireccion:
             ("💬", "Mensajes de Docentes"),
             ("▦", "Calendario"),
             ("▥", "Reportes Periódicos"),
+            ("📖", "Glosario Bilingüe"),
             ("⚙", "Configuración"),
         ]
 
         self._items_menu = {}
         conteos_nav = self._conteos_insignias()
+        nav_pady = 6 if denso else 9
         for icon, label in nav:
             activa = self.pagina == label
-            fila_nav = tk.Frame(self.menu, bg=self.DARK if activa else self.NAVY)
-            fila_nav.pack(fill="x", padx=10, pady=2)
+            fila_nav = tk.Frame(nav_host, bg=self.DARK if activa else self.NAVY)
+            fila_nav.pack(fill="x", padx=10, pady=1 if denso else 2)
             marca = tk.Frame(fila_nav, bg=self.GOLD if activa else self.NAVY, width=5 if activa else 3)
             marca.pack(side="left", fill="y")
             txt = self._texto_nav(icon, label, conteos_nav)
@@ -6188,10 +6596,10 @@ class PanelDireccion:
                 fg=self.TEXT_NAV,
                 activebackground=self.DARK,
                 activeforeground=self.TEXT_NAV,
-                font=("Segoe UI", 10, "bold" if activa else "normal"),
+                font=("Segoe UI", 9 if denso else 10, "bold" if activa else "normal"),
                 bd=0,
                 padx=12,
-                pady=9,
+                pady=nav_pady,
                 anchor="w" if not self.compacto else "center",
                 cursor="hand2",
                 relief="flat",
@@ -6201,41 +6609,20 @@ class PanelDireccion:
             btn_nav.pack(side="left", fill="both", expand=True)
             self._items_menu[label] = (fila_nav, marca, btn_nav, icon)
 
-        tk.Frame(self.menu, bg=self.NAVY).pack(fill="both", expand=True)
-        tk.Frame(self.menu, bg=self.DARK, height=1).pack(fill="x", padx=12, pady=(0, 8))
-        if not self.compacto:
-            tk.Label(
-                self.menu,
-                text="CUENTA",
-                bg=self.NAVY,
-                fg=azul_claro_menu(self.NAVY, "acento"),
-                font=("Segoe UI", 8, "bold"),
-            ).pack(anchor="w", padx=18, pady=(0, 4))
-        btn_salir = self.boton(
-            self.menu,
-            "⏻" if self.compacto else "⏻  Cerrar sesión",
-            self.cerrar_sesion,
-            self.RED,
-            "#FFFFFF",
-            False,
-        )
-        btn_salir.configure(
-            font=("Segoe UI", 10 if self.compacto else 11, "bold"),
-            activebackground=self.RED_DARK,
-            activeforeground="#FFFFFF",
-            pady=10,
-        )
-        btn_salir.pack(fill="x", padx=10, pady=(0, 14))
-        self._btn_cerrar_sesion = btn_salir
+        try:
+            nav_wrap._bind_rueda_nav()
+        except Exception:
+            pass
 
         main_col = tk.Frame(shell, bg=self.BG)
         main_col.pack(side="left", fill="both", expand=True)
 
-        pad_x = 10 if self.compacto else 18
-        top = tk.Frame(main_col, bg=self.WHITE, padx=pad_x, pady=12, highlightbackground=self.BORDER, highlightthickness=1)
+        pad_x = 10 if self.compacto else (12 if denso else 18)
+        top_pady = 8 if denso else 12
+        top = tk.Frame(main_col, bg=self.WHITE, padx=pad_x, pady=top_pady, highlightbackground=self.BORDER, highlightthickness=1)
         top.pack(fill="x")
 
-        btn_tema_txt = "Modo Oscuro" if not self.modo_oscuro else "Modo Claro"
+        btn_tema_txt = "Tema" if (self.compacto or denso) else ("Modo Oscuro" if not self.modo_oscuro else "Modo Claro")
         self._btn_tema = self.boton(top, btn_tema_txt, self.cambiar_tema, self.BG, texto_legible_sobre(self.BG), True)
         self._btn_tema.pack(side="right", padx=(8, 0))
         crear_barra_campanas_semaforo(self, top, grupos_filtro=None).pack(side="right", padx=(0, 8), pady=2)
@@ -6265,12 +6652,12 @@ class PanelDireccion:
         crear_banner_estado_red(self, main_col)
         self._actualizar_banner_red = lambda: actualizar_banner_estado_red(self)
 
-        quick_bar = tk.Frame(main_col, bg=self.WHITE, padx=pad_x, pady=6, highlightbackground=self.BORDER, highlightthickness=1)
+        quick_bar = tk.Frame(main_col, bg=self.WHITE, padx=pad_x, pady=4 if denso else 6, highlightbackground=self.BORDER, highlightthickness=1)
         quick_bar.pack(fill="x")
         self._quick_bar_ref = quick_bar
         actualizar_banner_estado_red(self)
         asegurar_monitor_red(self)
-        if not self.compacto:
+        if not self.compacto and not denso:
             tk.Label(quick_bar, text="Rápido:", bg=self.WHITE, fg=self.MUTED, font=("Segoe UI", 8, "bold")).pack(side="left", padx=(0, 8))
         self._botones_rapidos = {}
         q_items = [
@@ -6281,7 +6668,7 @@ class PanelDireccion:
             ("Comunicados", "Comunicados Oficiales"),
             ("Reportes", "Reportes Periódicos"),
         ]
-        if self.compacto:
+        if self.compacto or denso:
             q_items = q_items[:3]
         for q_txt, q_dest in q_items:
             es_act = self.pagina == q_dest
@@ -6449,6 +6836,13 @@ class PanelDireccion:
         )
         lbl_pct.pack(side="right")
 
+        # Refs para refrescar KPI en vivo (poll de alertas / campanas)
+        card._kpi_nombre = nombre
+        card._kpi_lbl_val = lbl_val
+        card._kpi_lbl_det = lbl_det
+        card._kpi_bar = bar
+        card._kpi_lbl_pct = lbl_pct
+
         if comando:
             superficies = [card, body, head, titulos, pie, lbl_nom, lbl_det, lbl_val, lbl_cta, lbl_pct]
             for w in superficies:
@@ -6566,6 +6960,7 @@ class PanelDireccion:
             "Conducta / Incidencias": "Recepción y seguimiento de incidencias reportadas",
             "Cartas Compromiso": "Acuerdos y cartas compromiso con alumnos y tutores",
             "Reportes Periódicos": "Consulta y exportación de información",
+            "Glosario Bilingüe": "Glosario SAT en español e inglés · visor interno",
             "Configuración": "Parámetros y estado del sistema",
         }
         titulo_pagina = f"Grupo {focus}" if (pagina == "Gestión Docentes, Alumnos y Grupos" and focus) else pagina
@@ -6580,6 +6975,7 @@ class PanelDireccion:
             "Conducta / Incidencias": self.pagina_conducta,
             "Cartas Compromiso": self.pagina_cartas_compromiso,
             "Reportes Periódicos": self.pagina_reportes,
+            "Glosario Bilingüe": self.pagina_glosario_bilingue,
             "Configuración": self.pagina_configuracion,
         }
         try:
@@ -7707,13 +8103,107 @@ class PanelDireccion:
         for hijo in widget.winfo_children():
             self._bind_clic_recursivo(hijo, on_click, on_enter, on_leave)
 
-    def pagina_inicio(self):
+    def _valores_kpi_inicio(self):
+        """Datos actuales de KPI del dashboard (misma fuente que pagina_inicio)."""
         m = self.obtener_metricas()
-        total = m.get("Alumnos", 0)
-        presentes = m.get("Presentes", 0)
-        retardos = m.get("Retardos", 0)
-        faltas = m.get("Faltas", 0)
-        incidencias = self.contar_incidencias()
+        total = int(m.get("Alumnos", 0) or 0)
+        presentes = int(m.get("Presentes", 0) or 0)
+        retardos = int(m.get("Retardos", 0) or 0)
+        faltas = int(m.get("Faltas", 0) or 0)
+        incidencias = int(self.contar_incidencias() or 0)
+        pct_asist = (presentes / total) if total else 0.0
+        base_alerta = max(total, 1)
+        return {
+            "Alumnos": (total, "Expedientes registrados", 1.0 if total else 0.0),
+            "Presentes": (
+                presentes,
+                f"{pct_asist * 100:.1f}% de asistencia hoy" if total else "Sin registros hoy",
+                pct_asist,
+            ),
+            "Retardos": (retardos, "Registrados hoy", min(retardos / base_alerta, 1.0)),
+            "Faltas": (faltas, "Registradas hoy", min(faltas / base_alerta, 1.0)),
+            "Incidencias": (
+                incidencias,
+                "Casos pendientes",
+                min(incidencias / max(base_alerta * 0.2, 1), 1.0),
+            ),
+        }
+
+    def _refrescar_kpis_ui(self):
+        """Actualiza cifras de KPI sin reconstruir el panel (mismo ciclo que las campanas)."""
+        refs = getattr(self, "_kpi_cards", None) or {}
+        if not refs:
+            return
+        try:
+            valores = self._valores_kpi_inicio()
+        except Exception:
+            return
+        for nombre, card in list(refs.items()):
+            try:
+                if card is None or not card.winfo_exists():
+                    refs.pop(nombre, None)
+                    continue
+            except tk.TclError:
+                refs.pop(nombre, None)
+                continue
+            dato = valores.get(nombre)
+            if not dato:
+                continue
+            valor, detalle, progreso = dato
+            try:
+                ratio = max(0.0, min(1.0, float(progreso)))
+            except (TypeError, ValueError):
+                ratio = 0.0
+            lbl_val = getattr(card, "_kpi_lbl_val", None)
+            lbl_det = getattr(card, "_kpi_lbl_det", None)
+            bar = getattr(card, "_kpi_bar", None)
+            lbl_pct = getattr(card, "_kpi_lbl_pct", None)
+            try:
+                if lbl_val is not None and lbl_val.winfo_exists():
+                    lbl_val.configure(text=str(valor))
+                if lbl_det is not None and lbl_det.winfo_exists():
+                    lbl_det.configure(text=detalle)
+                if bar is not None and bar.winfo_exists():
+                    bar.place(
+                        relx=0,
+                        rely=0,
+                        relheight=1,
+                        relwidth=max(ratio, 0.04 if str(valor) not in ("0", "0.0") else 0.0),
+                    )
+                if lbl_pct is not None and lbl_pct.winfo_exists():
+                    lbl_pct.configure(text=f"{int(round(ratio * 100))}%")
+            except tk.TclError:
+                pass
+
+    def _refrescar_dashboard_inicio_live(self):
+        """KPI + bloques del Inicio cuando hay novedades en campanas/alertas."""
+        self._refrescar_kpis_ui()
+        if getattr(self, "pagina", None) != "Inicio":
+            return
+        fr = getattr(self, "_dash_live_frame", None)
+        if fr is None:
+            return
+        try:
+            if not fr.winfo_exists():
+                self._dash_live_frame = None
+                return
+            for w in fr.winfo_children():
+                w.destroy()
+            self._pintar_estatus_grupos_dashboard(fr)
+            self._pintar_graficas_dashboard(fr)
+        except tk.TclError:
+            self._dash_live_frame = None
+        except Exception:
+            pass
+
+    def pagina_inicio(self):
+        valores = self._valores_kpi_inicio()
+        total = valores["Alumnos"][0]
+        presentes = valores["Presentes"][0]
+        retardos = valores["Retardos"][0]
+        faltas = valores["Faltas"][0]
+        incidencias = valores["Incidencias"][0]
+        pct_asist = valores["Presentes"][2]
 
         pad = 10 if self.compacto else 18
         banner = tk.Frame(self.contenido, bg=self.NAVY, padx=pad, pady=12, highlightbackground=self.BORDER, highlightthickness=1)
@@ -7731,24 +8221,27 @@ class PanelDireccion:
 
         wrap = tk.Frame(self.contenido, bg=self.BG)
         wrap.pack(fill="x", padx=max(8, pad - 4))
-        pct_asist = (presentes / total) if total else 0.0
-        base_alerta = max(total, 1)
         values = [
-            ("Alumnos", total, "Expedientes registrados", self.PURPLE, lambda: self.abrir_vista_kpi("Alumnos"), "👥", 1.0 if total else 0.0),
-            ("Presentes", presentes, f"{pct_asist * 100:.1f}% de asistencia hoy" if total else "Sin registros hoy", self.GOLD, lambda: self.abrir_vista_kpi("Presentes"), "✓", pct_asist),
-            ("Retardos", retardos, "Registrados hoy", self.TEAL, lambda: self.abrir_vista_kpi("Retardos"), "⏱", min(retardos / base_alerta, 1.0)),
-            ("Faltas", faltas, "Registradas hoy", self.RED, lambda: self.abrir_vista_kpi("Faltas"), "!", min(faltas / base_alerta, 1.0)),
-            ("Incidencias", incidencias, "Casos pendientes", self.RED_DARK, lambda: self.abrir_vista_kpi("Incidencias"), "⚠", min(incidencias / max(base_alerta * 0.2, 1), 1.0)),
+            ("Alumnos", total, valores["Alumnos"][1], self.PURPLE, lambda: self.abrir_vista_kpi("Alumnos"), "👥", valores["Alumnos"][2]),
+            ("Presentes", presentes, valores["Presentes"][1], self.GOLD, lambda: self.abrir_vista_kpi("Presentes"), "✓", pct_asist),
+            ("Retardos", retardos, valores["Retardos"][1], self.TEAL, lambda: self.abrir_vista_kpi("Retardos"), "⏱", valores["Retardos"][2]),
+            ("Faltas", faltas, valores["Faltas"][1], self.RED, lambda: self.abrir_vista_kpi("Faltas"), "!", valores["Faltas"][2]),
+            ("Incidencias", incidencias, valores["Incidencias"][1], self.RED_DARK, lambda: self.abrir_vista_kpi("Incidencias"), "⚠", valores["Incidencias"][2]),
         ]
         cols_kpi = self._columnas_para(min_celda=230, max_cols=3)
+        self._kpi_cards = {}
         for i, (nombre, valor, detalle, color, comando, icono, progreso) in enumerate(values):
             card = self.tarjeta(wrap, nombre, valor, detalle, color, comando, icono=icono, progreso=progreso)
             card.grid(row=i // cols_kpi, column=i % cols_kpi, sticky="nsew", padx=5, pady=5)
             wrap.grid_columnconfigure(i % cols_kpi, weight=1, uniform="cards")
             wrap.grid_rowconfigure(i // cols_kpi, weight=1)
+            self._kpi_cards[nombre] = card
 
-        self._pintar_estatus_grupos_dashboard(self.contenido)
-        self._pintar_graficas_dashboard(self.contenido)
+        live = tk.Frame(self.contenido, bg=self.BG)
+        live.pack(fill="both", expand=True)
+        self._dash_live_frame = live
+        self._pintar_estatus_grupos_dashboard(live)
+        self._pintar_graficas_dashboard(live)
 
     def crear_tabla(self, parent, columnas, filas, anchos=None, height=7):
         frame = tk.Frame(parent, bg=self.WHITE, highlightbackground=self.BORDER, highlightthickness=1)
@@ -8907,6 +9400,11 @@ class PanelDireccion:
             _invalidar_caches_ui(self)
             _refrescar_campanas_ui(self)
             self._refrescar_menu_lateral()
+            # KPIs / dashboard al mismo tiempo que la campana (sin forzar recarga manual)
+            try:
+                self._refrescar_dashboard_inicio_live()
+            except Exception:
+                pass
             # Aviso solo si aumentaron pendientes / ids (novedad real)
             max_a, max_i, max_m, max_j, n_inc, n_msg, n_just, n_al = firma
             p_a, p_i, p_m, p_j, p_inc, p_msg, p_just, p_al = previa
@@ -11541,6 +12039,9 @@ class PanelDireccion:
         self._en_segundo_plano(lambda: ejecutar_cierre_ciclo(nuevo_ciclo, promover), terminado)
 
 
+    def pagina_glosario_bilingue(self):
+        montar_pagina_glosario_bilingue(self)
+
     def pagina_configuracion(self):
         sec_perfil = self.seccion(self.contenido, "Perfil de sesión")
         sec_perfil.pack(fill="x", padx=18, pady=(14, 6))
@@ -11903,11 +12404,61 @@ class PanelDocente:
             _revelar_ui(self)
 
     def cerrar_sesion(self):
+        if not self._confirmar_salida_asistencia(destino="__cerrar_sesion__", forzar_chequeo=True):
+            return
         if messagebox.askyesno("Cerrar sesión", "¿Deseas salir al inicio de sesión?"):
+            self._asist_dirty = False
             _cancelar_reloj_barra(self)
             self.limpiar_raiz()
             # Login siempre en modo claro; no heredar oscuro de la sesión docente
             PanelDireccion(self.root, False)
+
+    def _alumnos_sin_asistencia(self):
+        """Cuántos alumnos del pase actual aún no tienen marca."""
+        ui = getattr(self, "_asist_ui", None) or {}
+        total = int(ui.get("total") or 0)
+        estados = ui.get("estados") or {}
+        if total <= 0:
+            return 0
+        return max(0, total - len(estados))
+
+    def _marcar_asistencia_dirty(self):
+        """El docente modificó el pase: debe confirmar con GUARDAR antes de salir."""
+        self._asist_dirty = True
+
+    def _asistencia_confirmada_ok(self):
+        self._asist_dirty = False
+
+    def _confirmar_salida_asistencia(self, destino=None, forzar_chequeo=False):
+        """Evita cambiar de pestaña si el pase no se ha confirmado con GUARDAR ASISTENCIA."""
+        paginas_pase = {"Inicio", "Asistencia"}
+        actual = getattr(self, "pagina", None)
+        # Justificantes forma parte del flujo (botón J); no bloquear
+        if destino == "Justificantes":
+            return True
+        # Moverse entre pantallas del pase no pide confirmación
+        if destino in paginas_pase and not forzar_chequeo:
+            return True
+        dirty = bool(getattr(self, "_asist_dirty", False))
+        pendientes = self._alumnos_sin_asistencia() if (actual in paginas_pase or forzar_chequeo) else 0
+        if not dirty and pendientes <= 0:
+            return True
+        if pendientes > 0:
+            msg = (
+                f"Aún hay {pendientes} alumno(s) sin registrar en el pase de lista.\n\n"
+                "Usa «GUARDAR ASISTENCIA» para confirmar el pase completo.\n\n"
+                "¿Salir de todos modos sin confirmar?"
+            )
+        else:
+            msg = (
+                "Hay cambios en el pase de lista que aún no confirmaste con «GUARDAR ASISTENCIA».\n"
+                "(Cada marca A/F/R ya se guarda en la base, pero conviene confirmar el pase completo.)\n\n"
+                "¿Salir de todos modos?"
+            )
+        if messagebox.askyesno("Pase de lista sin confirmar", msg, parent=self.root):
+            self._asist_dirty = False
+            return True
+        return False
 
     def _texto_nav(self, icon, label, conteos):
         n = int((conteos or {}).get(label, 0) or 0)
@@ -11967,6 +12518,10 @@ class PanelDocente:
         self.menu.pack(side="left", fill="y")
         self.menu.pack_propagate(False)
 
+        _montar_pie_cerrar_sesion(self, self.menu, self.cerrar_sesion)
+        denso = _menu_lateral_denso(self)
+        pad_brand = 10 if denso else 16
+
         if self.compacto:
             tk.Label(
                 self.menu,
@@ -11974,18 +12529,27 @@ class PanelDocente:
                 bg=self.PURPLE,
                 fg=texto_legible_sobre(self.PURPLE),
                 font=("Segoe UI", 12, "bold"),
-                pady=10,
-            ).pack(fill="x", padx=8, pady=14)
+                pady=8 if denso else 10,
+            ).pack(side="top", fill="x", padx=8, pady=10 if denso else 14)
         else:
-            brand = tk.Frame(self.menu, bg=self.NAVY, padx=16, pady=16)
-            brand.pack(fill="x")
+            brand = tk.Frame(self.menu, bg=self.NAVY, padx=pad_brand, pady=pad_brand)
+            brand.pack(side="top", fill="x")
             tk.Label(brand, text="PRIMARIA", bg=self.NAVY, fg=azul_claro_menu(self.NAVY, "acento"), font=("Segoe UI", 9, "bold")).pack(anchor="w")
-            tk.Label(brand, text="Nezahualcóyotl", bg=self.NAVY, fg=self.TEXT_NAV, font=("Segoe UI", 14, "bold")).pack(anchor="w")
-            tk.Label(brand, text=f"{self.usuario_login} · {self.docente_nombre} ({grupo_actual})", bg=self.NAVY, fg=azul_claro_menu(self.NAVY, "suave"), font=("Segoe UI", 9), wraplength=200, justify="left").pack(anchor="w", pady=(4, 0))
+            tk.Label(brand, text="Nezahualcóyotl", bg=self.NAVY, fg=self.TEXT_NAV, font=("Segoe UI", 13 if denso else 14, "bold")).pack(anchor="w")
+            tk.Label(
+                brand,
+                text=f"{self.usuario_login} · {self.docente_nombre} ({grupo_actual})",
+                bg=self.NAVY,
+                fg=azul_claro_menu(self.NAVY, "suave"),
+                font=("Segoe UI", 8 if denso else 9),
+                wraplength=200,
+                justify="left",
+            ).pack(anchor="w", pady=(4, 0))
 
-        tk.Frame(self.menu, bg=self.DARK, height=1).pack(fill="x", padx=14, pady=(0, 10))
+        tk.Frame(self.menu, bg=self.DARK, height=1).pack(side="top", fill="x", padx=14, pady=(0, 6 if denso else 10))
 
         # Sin "Asistencia": el pase de lista diario vive en Inicio (J abre Justificantes).
+        nav_host, nav_wrap = _contenedor_nav_scrolleable(self.menu, self.NAVY)
         nav = [
             ("⌂", "Inicio"),
             ("♙", "Mis Alumnos"),
@@ -11995,15 +12559,17 @@ class PanelDocente:
             ("!", "Reportar Incidencia"),
             ("✉", "Comunicados Oficiales"),
             ("💬", "Mensajes a Dirección"),
+            ("📖", "Glosario Bilingüe"),
             ("⚙", "Configuración"),
         ]
 
         self._items_menu = {}
         conteos_nav = self._conteos_insignias()
+        nav_pady = 6 if denso else 9
         for icon, label in nav:
             activa = self.pagina == label
-            fila_nav = tk.Frame(self.menu, bg=self.DARK if activa else self.NAVY)
-            fila_nav.pack(fill="x", padx=10, pady=2)
+            fila_nav = tk.Frame(nav_host, bg=self.DARK if activa else self.NAVY)
+            fila_nav.pack(fill="x", padx=10, pady=1 if denso else 2)
             marca = tk.Frame(fila_nav, bg=self.GOLD if activa else self.NAVY, width=5 if activa else 3)
             marca.pack(side="left", fill="y")
             txt = self._texto_nav(icon, label, conteos_nav)
@@ -12015,10 +12581,10 @@ class PanelDocente:
                 fg=self.TEXT_NAV,
                 activebackground=self.DARK,
                 activeforeground=self.TEXT_NAV,
-                font=("Segoe UI", 10, "bold" if activa else "normal"),
+                font=("Segoe UI", 9 if denso else 10, "bold" if activa else "normal"),
                 bd=0,
                 padx=12,
-                pady=9,
+                pady=nav_pady,
                 anchor="w" if not self.compacto else "center",
                 cursor="hand2",
                 relief="flat",
@@ -12026,32 +12592,10 @@ class PanelDocente:
             btn_nav.pack(side="left", fill="both", expand=True)
             self._items_menu[label] = (fila_nav, marca, btn_nav, icon)
 
-        tk.Frame(self.menu, bg=self.NAVY).pack(fill="both", expand=True)
-        tk.Frame(self.menu, bg=self.DARK, height=1).pack(fill="x", padx=12, pady=(0, 8))
-        if not self.compacto:
-            tk.Label(
-                self.menu,
-                text="CUENTA",
-                bg=self.NAVY,
-                fg=azul_claro_menu(self.NAVY, "acento"),
-                font=("Segoe UI", 8, "bold"),
-            ).pack(anchor="w", padx=18, pady=(0, 4))
-        btn_salir = self.boton(
-            self.menu,
-            "⏻" if self.compacto else "⏻  Cerrar sesión",
-            self.cerrar_sesion,
-            self.RED,
-            "#FFFFFF",
-            False,
-        )
-        btn_salir.configure(
-            font=("Segoe UI", 10 if self.compacto else 11, "bold"),
-            activebackground=self.RED_DARK,
-            activeforeground="#FFFFFF",
-            pady=10,
-        )
-        btn_salir.pack(fill="x", padx=10, pady=(0, 14))
-        self._btn_cerrar_sesion = btn_salir
+        try:
+            nav_wrap._bind_rueda_nav()
+        except Exception:
+            pass
 
         main_col = tk.Frame(shell, bg=self.BG)
         main_col.pack(side="left", fill="both", expand=True)
@@ -12192,6 +12736,9 @@ class PanelDocente:
         return tabla
 
     def mostrar(self, pagina):
+        if pagina != getattr(self, "pagina", None):
+            if not self._confirmar_salida_asistencia(destino=pagina):
+                return
         self.pagina = pagina
         self._asist_ui = None
         # Autoregistro solo al abrir sesión / cambiar de día (no en cada clic de menú)
@@ -12211,6 +12758,7 @@ class PanelDocente:
             "Reportar Incidencia": f"Incidencias de conducta · Grupo {grupo_actual}",
             "Comunicados Oficiales": "Avisos y comunicados emitidos por la Dirección",
             "Mensajes a Dirección": f"Mensajes de {self.docente_nombre} a Dirección",
+            "Glosario Bilingüe": "Glosario SAT en español e inglés · visor interno",
             "Configuración": f"Colores, reportes y estadísticas del grupo {grupo_actual}",
         }
         self.titulo(pagina, subtitulos.get(pagina, "Panel Docente"))
@@ -12224,6 +12772,7 @@ class PanelDocente:
             "Reportar Incidencia": self.pagina_reportar_incidencia,
             "Comunicados Oficiales": self.pagina_comunicados_docente,
             "Mensajes a Dirección": self.pagina_mensajes,
+            "Glosario Bilingüe": self.pagina_glosario_bilingue,
             "Configuración": self.pagina_resumen_grupo,
         }
         try:
@@ -12276,6 +12825,13 @@ class PanelDocente:
         if nueva_fecha > date.today():
             messagebox.showwarning("Fecha futura", "No se puede consultar asistencia en una fecha futura.")
             return
+        try:
+            actual = date.fromisoformat(getattr(self, "asist_fecha", date.today().isoformat()))
+        except ValueError:
+            actual = date.today()
+        if nueva_fecha != actual:
+            if not self._confirmar_salida_asistencia(destino="__cambio_fecha__", forzar_chequeo=True):
+                return
         self.asist_fecha = nueva_fecha.isoformat()
         self.asist_cal_anio = nueva_fecha.year
         self.asist_cal_mes = nueva_fecha.month
@@ -12571,6 +13127,7 @@ class PanelDocente:
                     )
                     estados_dia[int(al_id)] = "Presente"
                 db_t.commit()
+                self._marcar_asistencia_dirty()
                 self._refrescar_ui_asistencia_local()
             except MySQLError as e:
                 messagebox.showerror("Error MySQL", str(e))
@@ -12578,12 +13135,19 @@ class PanelDocente:
                 cerrar_conexion(db_t, cur_t)
 
         def guardar_asistencia_dia():
-            """Confirma y guarda la lista completa del día seleccionado."""
+            """Confirma el pase completo del día (habilita salir a otras pestañas)."""
+            pend = max(0, total_al - len(estados_dia))
+            detalle_pend = (
+                f"Pendientes ({pend}) se marcarán como Asistencia (A).\n\n"
+                if pend
+                else "Todos ya tienen marca; solo se confirmará el pase.\n\n"
+            )
             if not messagebox.askyesno(
                 "Guardar asistencia",
                 f"¿Confirmar y guardar la asistencia del {fecha_fmt}?\n\n"
                 f"Registrados: {len(estados_dia)}/{total_al}\n"
-                f"Pendientes se marcarán como Asistencia (A).",
+                f"{detalle_pend}"
+                "Después podrás cambiar de sección con normalidad.",
             ):
                 return
             db_g = None
@@ -12601,11 +13165,13 @@ class PanelDocente:
                     )
                     estados_dia[aid] = "Presente"
                 db_g.commit()
+                self._asistencia_confirmada_ok()
                 self._refrescar_ui_asistencia_local()
                 messagebox.showinfo(
                     "Asistencia guardada",
-                    f"Asistencia del {fecha_fmt} guardada correctamente.\n"
-                    f"{len(estados_dia)}/{total_al} alumnos registrados.",
+                    f"Asistencia del {fecha_fmt} confirmada correctamente.\n"
+                    f"{len(estados_dia)}/{total_al} alumnos registrados.\n\n"
+                    "Ya puedes cambiar de pestaña con seguridad.",
                 )
             except MySQLError as e:
                 messagebox.showerror("Error MySQL", str(e))
@@ -12735,6 +13301,9 @@ class PanelDocente:
             "kpi": kpi_labels,
             "lbl_cont": lbl_cont,
         }
+        # Si faltan marcas, exigir GUARDAR antes de salir a otra sección
+        if pendientes > 0:
+            self._marcar_asistencia_dirty()
 
     def pagina_mis_alumnos(self):
         sec = self.seccion(self.contenido, f"Alumnos del grupo {', '.join(self.grupos)}")
@@ -12901,6 +13470,7 @@ class PanelDocente:
         ir_a_justificantes = codigo_boton == "J"
 
         def _aplicar_ui_local():
+            self._marcar_asistencia_dirty()
             if ir_a_justificantes:
                 self._justificante_preselect = nombre_alumno
                 self._justificante_fecha = fecha
@@ -13041,11 +13611,49 @@ class PanelDocente:
                         )
                         estados_hoy[int(al_id)] = "Presente"
                 db_t.commit()
+                self._marcar_asistencia_dirty()
                 self._refrescar_ui_asistencia_local()
             except MySQLError as e:
                 messagebox.showerror("Error MySQL", str(e))
             finally:
                 cerrar_conexion(db_t, cur_t)
+
+        def guardar_asistencia_hoy():
+            pend = max(0, len(alumnos) - len(estados_hoy))
+            if not messagebox.askyesno(
+                "Guardar asistencia",
+                f"¿Confirmar el pase de lista de hoy?\n\n"
+                f"Registrados: {len(estados_hoy)}/{len(alumnos)}\n"
+                + (f"Pendientes ({pend}) se marcarán como Asistencia (A).\n\n" if pend else "")
+                + "Después podrás cambiar de sección con normalidad.",
+            ):
+                return
+            db_g = None
+            cur_g = None
+            try:
+                db_g = self.conectar(incluir_bd=True)
+                cur_g = db_g.cursor()
+                for al_id, _, _, _, _ in alumnos:
+                    aid = int(al_id)
+                    if aid in estados_hoy:
+                        continue
+                    cur_g.execute(
+                        "INSERT INTO asistencias (alumno_id, fecha, estado) VALUES (%s, %s, 'Presente')",
+                        (aid, hoy),
+                    )
+                    estados_hoy[aid] = "Presente"
+                db_g.commit()
+                self._asistencia_confirmada_ok()
+                self._refrescar_ui_asistencia_local()
+                messagebox.showinfo(
+                    "Asistencia guardada",
+                    f"Pase de hoy confirmado ({len(estados_hoy)}/{len(alumnos)}).\n"
+                    "Ya puedes cambiar de pestaña con seguridad.",
+                )
+            except MySQLError as e:
+                messagebox.showerror("Error MySQL", str(e))
+            finally:
+                cerrar_conexion(db_g, cur_g)
 
         def pdf_lista_hoy(accion):
             filas_pdf = [
@@ -13063,7 +13671,14 @@ class PanelDocente:
         self.boton(barra_sup, "🖨 Imprimir", lambda: pdf_lista_hoy("imprimir"), self.DARK, self.TEXT_NAV).pack(side="right", padx=(6, 0))
         self.boton(barra_sup, "📄 PDF", lambda: pdf_lista_hoy("exportar"), self.LAVENDER, texto_legible_sobre(self.LAVENDER)).pack(side="right", padx=(6, 0))
         self.boton(barra_sup, "⬆ Carga masiva", self.carga_masiva_asistencia, self.PURPLE, texto_legible_sobre(self.PURPLE)).pack(side="right", padx=(6, 0))
-        self.boton(barra_sup, "✓ Todos A", marcar_todos_presentes, self.GOLD, "#FFFFFF").pack(side="right")
+        self.boton(barra_sup, "✓ Todos A", marcar_todos_presentes, self.GOLD, "#FFFFFF").pack(side="right", padx=(6, 0))
+        self.boton(
+            barra_sup,
+            "GUARDAR ASISTENCIA",
+            guardar_asistencia_hoy,
+            self.PURPLE,
+            texto_legible_sobre(self.PURPLE),
+        ).pack(side="right")
 
         head_lista = tk.Frame(box, bg=self.NAVY, padx=12, pady=8)
         head_lista.pack(fill="x", pady=(0, 4))
@@ -13130,6 +13745,7 @@ class PanelDocente:
             btns_por_alumno[aid] = mapa_btns
 
         self._asist_ui = {
+            "fecha": hoy,
             "estados": estados_hoy,
             "total": len(alumnos),
             "btns": btns_por_alumno,
@@ -13138,6 +13754,8 @@ class PanelDocente:
             "kpi": {},
             "lbl_cont": None,
         }
+        if len(alumnos) - len(estados_hoy) > 0:
+            self._marcar_asistencia_dirty()
 
         sec_hist = self.seccion(self.contenido, "Historial reciente de asistencia")
         sec_hist.pack(fill="both", padx=18, pady=6)
@@ -14420,6 +15038,9 @@ class PanelDocente:
             self.crear_panel("Configuración")
         finally:
             _revelar_ui(self)
+
+    def pagina_glosario_bilingue(self):
+        montar_pagina_glosario_bilingue(self)
 
     def pagina_resumen_grupo(self):
         sec_col = self.seccion(self.contenido, "Personalización de colores del docente (MySQL)")
