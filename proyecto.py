@@ -580,6 +580,25 @@ def verificar_password(clave_plana, guardado):
     return clave_plana == guardado_s
 
 
+def _es_hash_password(valor):
+    s = str(valor or "").strip()
+    return len(s) == 64 and all(c in "0123456789abcdefABCDEF" for c in s)
+
+
+def password_visible_docente(password_hash, password_plain=""):
+    """Recupera la contraseña en claro para Dirección (si está disponible)."""
+    plain = str(password_plain or "").strip()
+    if plain:
+        return plain
+    h = str(password_hash or "").strip()
+    if not h:
+        return None
+    # Legado: algunas cuentas guardaron texto plano en password_hash
+    if not _es_hash_password(h):
+        return h
+    return None
+
+
 def maximizar_ventana(root):
     """Maximiza respetando la barra de tareas (evita cortar el pie en laptops)."""
     # Preferir maximizado nativo: usa el área de trabajo, no toda la pantalla física
@@ -2119,6 +2138,7 @@ def inicializar_base_datos_principal():
                 nombre VARCHAR(120) NOT NULL,
                 grupo VARCHAR(30) NOT NULL,
                 password_hash VARCHAR(128) NOT NULL,
+                password_plain VARCHAR(128) NOT NULL DEFAULT '',
                 creado_en TIMESTAMP DEFAULT CURRENT_TIMESTAMP
             ) ENGINE=InnoDB;
 
@@ -2344,6 +2364,8 @@ def inicializar_base_datos_principal():
             "CREATE INDEX idx_asistencias_fecha ON asistencias (fecha)",
             "CREATE INDEX idx_eventos_fecha ON eventos (fecha)",
             "ALTER TABLE docentes ADD UNIQUE KEY uq_docente_grupo (grupo)",
+            # Copia recuperable solo para que Dirección pueda ver la clave con el ojito
+            "ALTER TABLE docentes ADD COLUMN password_plain VARCHAR(128) NOT NULL DEFAULT ''",
         ]:
             try:
                 cur.execute(migracion_sql)
@@ -7190,8 +7212,8 @@ class PanelDireccion:
                 if mismo_usr:
                     grupo_prev = normalizar_a_grupo_oficial(mismo_usr[1]) or str(mismo_usr[1] or "")
                     cur.execute(
-                        "UPDATE docentes SET nombre=%s, grupo=%s, password_hash=%s WHERE id=%s",
-                        (nom, grp, hash_password(pwd), int(mismo_usr[0])),
+                        "UPDATE docentes SET nombre=%s, grupo=%s, password_hash=%s, password_plain=%s WHERE id=%s",
+                        (nom, grp, hash_password(pwd), pwd, int(mismo_usr[0])),
                     )
                     if grupo_prev and grupo_prev != grp:
                         cur.execute("SELECT COUNT(*) FROM docentes WHERE grupo=%s", (grupo_prev,))
@@ -7203,10 +7225,10 @@ class PanelDireccion:
                 else:
                     cur.execute(
                         """
-                        INSERT INTO docentes (usuario, nombre, grupo, password_hash)
-                        VALUES (%s, %s, %s, %s)
+                        INSERT INTO docentes (usuario, nombre, grupo, password_hash, password_plain)
+                        VALUES (%s, %s, %s, %s, %s)
                         """,
-                        (usr, nom, grp, hash_password(pwd)),
+                        (usr, nom, grp, hash_password(pwd), pwd),
                     )
                 db.commit()
                 messagebox.showinfo("Docente registrado", f"Se guardó el acceso para '{usr}' ({nom}) en el grupo {grp}.")
@@ -7229,14 +7251,27 @@ class PanelDireccion:
         sec_tabla.pack(fill="x", padx=18, pady=6)
 
         filas_doc = []
+        claves_por_id = {}
         db = None
         cur = None
         try:
             db = self.conectar(incluir_bd=True)
             cur = db.cursor()
-            cur.execute("SELECT id, usuario, nombre, grupo FROM docentes ORDER BY id ASC")
-            for did, dusr, dnom, dgrp in cur.fetchall():
-                filas_doc.append((did, dusr, dnom, dgrp, "••••••••"))
+            try:
+                cur.execute(
+                    "SELECT id, usuario, nombre, grupo, password_hash, password_plain "
+                    "FROM docentes ORDER BY id ASC"
+                )
+                for did, dusr, dnom, dgrp, dhash, dplain in cur.fetchall():
+                    visible = password_visible_docente(dhash, dplain)
+                    claves_por_id[int(did)] = visible
+                    filas_doc.append((did, dusr, dnom, dgrp, "••••••••" if visible else "•••• (oculta)"))
+            except MySQLError:
+                cur.execute("SELECT id, usuario, nombre, grupo, password_hash FROM docentes ORDER BY id ASC")
+                for did, dusr, dnom, dgrp, dhash in cur.fetchall():
+                    visible = password_visible_docente(dhash, "")
+                    claves_por_id[int(did)] = visible
+                    filas_doc.append((did, dusr, dnom, dgrp, "••••••••" if visible else "•••• (oculta)"))
         except MySQLError as e:
             messagebox.showerror("Error MySQL", str(e))
         finally:
@@ -7252,6 +7287,136 @@ class PanelDireccion:
 
         barra_t = tk.Frame(sec_tabla.body, bg=self.WHITE)
         barra_t.pack(fill="x", pady=(8, 0))
+
+        def ver_contrasena_sel():
+            if not tabla_doc.selection():
+                messagebox.showwarning("Selecciona", "Selecciona un docente de la tabla.")
+                return
+            vals = tabla_doc.item(tabla_doc.selection()[0], "values")
+            doc_id, usr_sel, nom_sel = int(vals[0]), vals[1], vals[2]
+            clave = claves_por_id.get(doc_id)
+            if not clave:
+                # Releer por si se acaba de migrar / actualizar
+                db_v = None
+                cur_v = None
+                try:
+                    db_v = self.conectar(incluir_bd=True)
+                    cur_v = db_v.cursor()
+                    try:
+                        cur_v.execute(
+                            "SELECT password_hash, password_plain FROM docentes WHERE id=%s",
+                            (doc_id,),
+                        )
+                        row = cur_v.fetchone()
+                        if row:
+                            clave = password_visible_docente(row[0], row[1])
+                    except MySQLError:
+                        cur_v.execute("SELECT password_hash FROM docentes WHERE id=%s", (doc_id,))
+                        row = cur_v.fetchone()
+                        if row:
+                            clave = password_visible_docente(row[0], "")
+                except MySQLError as e:
+                    messagebox.showerror("Error MySQL", str(e))
+                    return
+                finally:
+                    cerrar_conexion(db_v, cur_v)
+            if not clave:
+                messagebox.showinfo(
+                    "Contraseña no disponible",
+                    f"La contraseña de {nom_sel} ({usr_sel}) quedó cifrada en una versión anterior "
+                    "y no se puede recuperar.\n\n"
+                    "Usa «Cambiar contraseña» para asignar una nueva; después sí podrás verla con el ojito.",
+                    parent=self.root,
+                )
+                return
+
+            win = tk.Toplevel(self.root)
+            win.title(f"Contraseña · {usr_sel}")
+            win.configure(bg=self.BG)
+            win.transient(self.root)
+            win.grab_set()
+            win.resizable(False, False)
+            win.geometry("420x210")
+            head = tk.Frame(win, bg=self.NAVY, padx=16, pady=12)
+            head.pack(fill="x")
+            tk.Label(
+                head,
+                text=f"Credencial de {nom_sel}",
+                bg=self.NAVY,
+                fg=self.TEXT_NAV,
+                font=("Segoe UI", 11, "bold"),
+            ).pack(anchor="w")
+            tk.Label(
+                head,
+                text=f"Usuario: {usr_sel}",
+                bg=self.NAVY,
+                fg=azul_claro_menu(self.NAVY, "suave"),
+                font=("Segoe UI", 9),
+            ).pack(anchor="w", pady=(2, 0))
+            cuerpo = tk.Frame(win, bg=self.WHITE, padx=16, pady=14)
+            cuerpo.pack(fill="both", expand=True)
+            tk.Label(
+                cuerpo,
+                text="CONTRASEÑA",
+                bg=self.WHITE,
+                fg=self.MUTED,
+                font=("Segoe UI", 8, "bold"),
+            ).pack(anchor="w")
+            fila_pwd = tk.Frame(cuerpo, bg=self.WHITE)
+            fila_pwd.pack(fill="x", pady=(4, 10))
+            fg_e = texto_legible_sobre(self.WHITE)
+            ent = tk.Entry(
+                fila_pwd,
+                show="•",
+                font=("Segoe UI", 12),
+                bg=self.WHITE,
+                fg=fg_e,
+                insertbackground=fg_e,
+                relief="flat",
+                highlightthickness=1,
+                highlightbackground=self.BORDER,
+                highlightcolor=self.PURPLE,
+                bd=0,
+            )
+            ent.insert(0, clave)
+            ent.configure(state="readonly")
+            ent.pack(side="left", fill="x", expand=True, ipady=8)
+
+            # Entry readonly no responde a show="" en todos los temas: togglear state
+            def _toggle_readonly_ojo():
+                try:
+                    actual = ent.cget("show")
+                    ent.configure(state="normal")
+                    if actual:
+                        ent.configure(show="")
+                        btn_ojo.configure(text="\uED1A")
+                    else:
+                        ent.configure(show="•")
+                        btn_ojo.configure(text="\uE890")
+                    ent.configure(state="readonly")
+                except tk.TclError:
+                    pass
+
+            btn_ojo = tk.Button(
+                fila_pwd,
+                text="\uE890",
+                command=_toggle_readonly_ojo,
+                bg=self.WHITE,
+                fg=self.TEAL if _color_claro_o_oscuro(self.WHITE) == "claro" else self.PURPLE,
+                activebackground=self.LAVENDER,
+                activeforeground=texto_legible_sobre(self.LAVENDER),
+                font=("Segoe MDL2 Assets", 12),
+                bd=0,
+                padx=8,
+                pady=4,
+                cursor="hand2",
+                relief="flat",
+                highlightthickness=0,
+            )
+            btn_ojo.pack(side="left", padx=(6, 0))
+            pie = tk.Frame(win, bg=self.WHITE, padx=16, pady=10)
+            pie.pack(fill="x")
+            self.boton(pie, "Cerrar", win.destroy, self.BG, texto_legible_sobre(self.BG), True).pack(side="right")
 
         def cambiar_contrasena_sel():
             if not tabla_doc.selection():
@@ -7274,7 +7439,16 @@ class PanelDireccion:
             try:
                 db_u = self.conectar(incluir_bd=True)
                 cur_u = db_u.cursor()
-                cur_u.execute("UPDATE docentes SET password_hash=%s WHERE id=%s", (hash_password(nueva_pwd), doc_id))
+                try:
+                    cur_u.execute(
+                        "UPDATE docentes SET password_hash=%s, password_plain=%s WHERE id=%s",
+                        (hash_password(nueva_pwd), nueva_pwd, doc_id),
+                    )
+                except MySQLError:
+                    cur_u.execute(
+                        "UPDATE docentes SET password_hash=%s WHERE id=%s",
+                        (hash_password(nueva_pwd), doc_id),
+                    )
                 db_u.commit()
                 messagebox.showinfo("Contraseña actualizada", f"Se actualizó la contraseña de {nom_sel} ({usr_sel}).")
                 self.mostrar("Registro Docentes")
@@ -7319,6 +7493,13 @@ class PanelDireccion:
             finally:
                 cerrar_conexion(db_d, cur_d)
 
+        self.boton(
+            barra_t,
+            "👁 Ver contraseña",
+            ver_contrasena_sel,
+            self.TEAL,
+            texto_legible_sobre(self.TEAL),
+        ).pack(side="left", padx=(0, 6))
         self.boton(barra_t, "Cambiar contraseña", cambiar_contrasena_sel, self.PURPLE, texto_legible_sobre(self.PURPLE)).pack(side="left", padx=(0, 6))
         self.boton(barra_t, "Eliminar docente", eliminar_docente_sel, self.RED, "#FFFFFF").pack(side="left")
 
@@ -8280,6 +8461,7 @@ class PanelDireccion:
             acciones_items = [
                 ("＋ Alta en este grupo", lambda g=focus: self.alta_alumno_individual(grupo_predefinido=g), self.GOLD, "#FFFFFF"),
                 ("⬆ Carga masiva alumnos", lambda g=focus: self.carga_masiva_alumnos(grupo_predefinido=g), self.TEAL, "#FFFFFF"),
+                ("🗑 Vaciar grupo", lambda g=focus: self._vaciar_alumnos_grupo(g), self.RED, "#FFFFFF"),
                 ("Actualizar", lambda g=focus: self._abrir_grupo_desde_dashboard(g), self.BG, texto_legible_sobre(self.BG)),
             ]
         else:
@@ -8514,6 +8696,13 @@ class PanelDireccion:
                 "Eliminar alumno",
                 lambda t=tabla_al: self._eliminar_alumno_desde_tabla(t),
                 self.RED,
+                "#FFFFFF",
+            ).pack(side="left", padx=(0, 6))
+            self.boton(
+                bar_al,
+                "🗑 Vaciar grupo",
+                lambda g=grupo_nombre: self._vaciar_alumnos_grupo(g),
+                self.RED_DARK if hasattr(self, "RED_DARK") else self.RED,
                 "#FFFFFF",
             ).pack(side="left", padx=(0, 6))
             self.boton(
@@ -8953,6 +9142,117 @@ class PanelDireccion:
             sincronizar_conteo_grupos(cur)
             db.commit()
             self.mostrar("Grupos y Docentes")
+        except MySQLError as e:
+            messagebox.showerror("Error MySQL", str(e))
+        finally:
+            cerrar_conexion(db, cur)
+
+    def _vaciar_alumnos_grupo(self, grupo):
+        """Elimina masivamente todos los alumnos de un grupo (p. ej. lista nueva / cambio de ciclo parcial)."""
+        grupo_oficial = normalizar_a_grupo_oficial(grupo) or str(grupo or "").strip()
+        if not grupo_oficial:
+            messagebox.showwarning("Grupo", "No se reconoció el grupo.")
+            return
+
+        db = None
+        cur = None
+        total = 0
+        try:
+            db = self.conectar(incluir_bd=True)
+            cur = db.cursor()
+            cur.execute("SELECT COUNT(*) FROM alumnos WHERE grupo=%s", (grupo_oficial,))
+            total = int(cur.fetchone()[0] or 0)
+            # Por si hay variantes de nombre de grupo
+            if total == 0:
+                cur.execute("SELECT COUNT(*) FROM alumnos WHERE grupo=%s", (str(grupo).strip(),))
+                total = int(cur.fetchone()[0] or 0)
+                if total:
+                    grupo_oficial = str(grupo).strip()
+        except MySQLError as e:
+            messagebox.showerror("Error MySQL", str(e))
+            return
+        finally:
+            cerrar_conexion(db, cur)
+
+        if total <= 0:
+            messagebox.showinfo("Grupo vacío", f"El grupo {grupo_oficial} no tiene alumnos para eliminar.")
+            return
+
+        if not messagebox.askyesno(
+            "Vaciar grupo",
+            f"Se eliminarán TODOS los alumnos del grupo {grupo_oficial} ({total}).\n\n"
+            "También se borrarán sus asistencias, incidencias y seguimientos ligados.\n"
+            "Esta acción no se puede deshacer desde el programa.\n\n"
+            "¿Deseas continuar?",
+            icon="warning",
+            parent=self.root,
+        ):
+            return
+
+        datos = self.formulario_modal(
+            f"Confirmar vaciado · Grupo {grupo_oficial}",
+            [
+                (
+                    f"Escribe VACIAR para eliminar a los {total} alumno(s)",
+                    "",
+                    None,
+                ),
+            ],
+        )
+        if not datos:
+            return
+        clave = next(iter(datos.values()), "").strip().upper()
+        if clave != "VACIAR":
+            messagebox.showwarning(
+                "Sin confirmar",
+                "Debes escribir la palabra VACIAR para continuar. No se eliminó a nadie.",
+            )
+            return
+
+        db = None
+        cur = None
+        try:
+            db = self.conectar(incluir_bd=True)
+            cur = db.cursor()
+            cur.execute("SELECT id FROM alumnos WHERE grupo=%s", (grupo_oficial,))
+            ids = [int(r[0]) for r in cur.fetchall()]
+            if not ids:
+                messagebox.showinfo("Grupo vacío", f"El grupo {grupo_oficial} ya no tiene alumnos.")
+                return
+            ph = ",".join(["%s"] * len(ids))
+            # Limpieza explícita de tablas ligadas (además del CASCADE donde exista)
+            for tabla, col in (
+                ("asistencias", "alumno_id"),
+                ("incidencias", "alumno_id"),
+                ("seguimientos", "alumno_id"),
+                ("alertas_asistencia", "alumno_id"),
+            ):
+                try:
+                    cur.execute(f"DELETE FROM `{tabla}` WHERE `{col}` IN ({ph})", tuple(ids))
+                except MySQLError:
+                    pass
+            try:
+                cur.execute(
+                    f"DELETE FROM justificantes WHERE alumno_id IN ({ph})",
+                    tuple(ids),
+                )
+            except MySQLError:
+                pass
+            cur.execute(f"DELETE FROM alumnos WHERE id IN ({ph})", tuple(ids))
+            eliminados = cur.rowcount
+            sincronizar_conteo_grupos(cur)
+            db.commit()
+            _invalidar_caches_ui(self)
+            messagebox.showinfo(
+                "Grupo vaciado",
+                f"Se eliminaron {eliminados} alumno(s) del grupo {grupo_oficial}.\n"
+                "Ya puedes cargar la nueva lista con «Carga masiva alumnos».",
+            )
+            if getattr(self, "_grupo_focus", None):
+                self._preservar_grupo_focus = True
+                self._abrir_grupo_desde_dashboard(grupo_oficial)
+            else:
+                self.mostrar("Gestión Docentes, Alumnos y Grupos")
         except MySQLError as e:
             messagebox.showerror("Error MySQL", str(e))
         finally:
